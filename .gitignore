@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+# 화면에서 안 쓰는 이전 데이터 (python sim.py build 로 다시 만들 수 있음)
+web/sphere_1_3.json
+web/sphere_1_2_gap_1.5_0.5.json
+.claude/settings.local.json

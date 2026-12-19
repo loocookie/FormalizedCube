@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>16-cell jumbling puzzle</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --night: #1d2436;       /* 무대: 밤유리 */
+    --night-2: #262f45;
+    --paper: #e9edf1;       /* 패널: 차트 종이 */
+    --paper-2: #dde3e9;
+    --ink: #1e2a3f;
+    --graphite: #5c6577;
+    --brass: #a88236;
+    --brass-soft: #c9a75e;
+    --signal: #b4443a;
+    --rule: #c3cbd5;
+    --font: "IBM Plex Sans", system-ui, "Segoe UI", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { font: 14px/1.5 var(--font); color: var(--ink); background: var(--night);
+    font-variant-numeric: tabular-nums; }
+  #app { display: grid; grid-template-columns: minmax(0, 1fr) 372px; grid-template-rows: minmax(0, 1fr); height: 100%; }
+
+  /* 무대 */
+  #stage { position: relative; min-width: 0; min-height: 0; overflow: hidden; background: var(--night); }
+  /* 본체 캔버스는 칸에 맞춰 붙인다 (흐름에 두면 이전 크기의 캔버스가 칸을 밀어서 창을 줄여도 안 줄었다) */
+  #stage > canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+  #stage > :not(canvas) { z-index: 1; }   /* 캔버스가 나중에 붙어서 겹침 순서를 정해 준다 */
+  #dial canvas { display: block; }
+  #readout { position: absolute; left: 20px; top: 16px; color: #e8ebf2; pointer-events: none; }
+  #readout .big { font-size: 22px; font-weight: 500; letter-spacing: -0.01em; }
+  #readout .big.time { font-size: 30px; line-height: 1.15; }
+  #readout .big.ready { color: #6f7890; }          /* scramble 직후: 첫 회전을 기다리는 0:00.0 */
+  #readout .big.done { color: var(--brass-soft); }  /* 맞춘 시간 */
+  #readout .small { font-size: 13px; color: #9aa3b5; }
+  #solvedmark { color: var(--brass-soft); }
+  #hint { position: absolute; left: 20px; bottom: 16px; }
+  /* 색 체크리스트 (본체 오른쪽 위): 채운 칸 = 보임, 테두리만 = 숨김 */
+  #colors { position: absolute; right: 16px; top: 16px; display: grid; grid-template-columns: repeat(4, 22px); gap: 5px; }
+  #colors .chip { width: 22px; height: 22px; padding: 0; border-radius: 5px; border: 2px solid var(--c); background: var(--c);
+    cursor: pointer; }
+  #colors .chip[aria-pressed="false"] { background: transparent; opacity: 0.7; }
+  #colors .chip:focus-visible, #colors .all:focus-visible { outline: 2px solid var(--brass-soft); outline-offset: 2px; }
+  #colors .all { grid-column: span 2; height: 22px; padding: 0; border-radius: 5px; border: 1px solid #5d6780; background: transparent;
+    color: #c9cfdb; font: 500 12px/1 var(--font); cursor: pointer; }
+  #colors .all:disabled { opacity: 0.35; cursor: default; }
+  /* 도움말: ? 에 올리거나 포커스하면 설명이 뜬다 */
+  .help { position: relative; display: inline-block; vertical-align: 1px; margin-left: 4px; }
+  .help .q { width: 18px; height: 18px; padding: 0; border-radius: 50%; border: 1px solid #9aa3b5; background: transparent;
+    color: var(--graphite); font-family: inherit; font-size: 11px; font-weight: 600; line-height: 16px; cursor: help; }
+  #hint .help .q { border-color: #5d6780; color: #9aa3b5; width: 22px; height: 22px; font-size: 12px; line-height: 20px; }
+  .help .q:hover, .help .q:focus-visible { border-color: var(--brass); color: var(--brass); outline: none; }
+  .help .tip { position: absolute; z-index: 5; right: 0; top: calc(100% + 6px); width: max-content; max-width: 260px;
+    padding: 8px 10px; border-radius: 6px; background: var(--ink); color: #e8ebf2; font-size: 12.5px; font-weight: 400;
+    line-height: 1.45; text-align: left; box-shadow: 0 4px 14px rgba(15, 20, 34, 0.25);
+    opacity: 0; visibility: hidden; transition: opacity 120ms; pointer-events: none; }
+  /* 패널: 제목 줄 전체 폭으로 펼친다 (패널 밖으로 잘리지 않게) */
+  h2 { position: relative; }
+  h2 .help { position: static; }
+  h2 .help .tip { left: 0; right: 0; width: auto; max-width: none; top: calc(100% + 4px); }
+  .help.up .tip { right: auto; left: 0; top: auto; bottom: calc(100% + 8px); max-width: 320px; }
+  .help .q:hover + .tip, .help .q:focus-visible + .tip { opacity: 1; visibility: visible; }
+  @media (prefers-reduced-motion: reduce) { .help .tip { transition: none; } }
+  #stage > #loading { z-index: 3; }
+  #loading { position: absolute; inset: 0; display: grid; place-items: center; color: #b8c0cf; font-size: 15px;
+    background: var(--night); }
+  #loading[hidden] { display: none; }
+
+  /* 기구 패널 */
+  aside { background: var(--paper); overflow-y: auto; padding: 22px 22px 28px; border-left: 1px solid #0f1422; }
+  section + section { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--rule); }
+  h2 { font-size: 15px; font-weight: 600; margin: 0 0 10px; }
+  .note { font-size: 12.5px; color: var(--graphite); margin: 6px 0 0; }
+
+  /* 천구 다이얼: 본체 오른쪽 아래에 떠 있고, grip을 잡았을 때만 보인다 */
+  #dialbox { position: absolute; right: 16px; bottom: 16px; margin: 0; padding: 0; border: 0; }
+  #dialbox[hidden] { display: none; }
+  #dialbox h2 { color: #e8ebf2; margin: 0 0 6px 4px; }
+  #dialbox .help .q { border-color: #5d6780; color: #9aa3b5; }
+  .help.up.end .tip { left: auto; right: 0; }
+  #dial canvas#pole { box-shadow: 0 0 0 1px rgba(201, 167, 94, 0.55); }
+  #dial { position: relative; width: 280px; height: 280px; margin: 0 auto; }
+  #dial canvas { position: absolute; left: 0; top: 0; width: 280px; height: 280px; border-radius: 50%;
+    touch-action: none; cursor: default; }
+  #dial canvas.axis { cursor: pointer; }
+  #dial canvas.drag { cursor: grabbing; }
+  #wheel[hidden] { display: none; }
+  #wheel .disc { fill: rgba(29, 36, 54, 0.72); stroke: #e9edf1; stroke-opacity: 0.45; }
+  #wheel .hand { stroke: #a88236; stroke-width: 3; stroke-linecap: round; }
+  #wheel .opt circle { fill: #e9edf1; stroke: #1e2a3f; stroke-width: 1.5; }
+  #wheel .opt.jumble circle { stroke: #a88236; stroke-width: 2.5; }
+  #wheel .opt.on circle { fill: #a88236; stroke: #a88236; }
+  #wheel .opt text { font: 500 11px "IBM Plex Sans", sans-serif; fill: #1e2a3f; }
+  #wheel .opt.on text { fill: #fff; }
+  #dial svg { position: absolute; inset: 0; pointer-events: none; }
+
+  /* grip 스위치판 */
+  #grips { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  #grips button { font: 500 13px/1 var(--font); letter-spacing: 0.12em; padding: 9px 0 8px; border-radius: 6px;
+    border: 1px solid var(--rule); background: #f6f8fa; color: var(--ink); cursor: pointer; }
+  #grips button:hover:not(:disabled) { border-color: var(--brass); }
+  #grips button[aria-pressed="true"] { background: var(--ink); color: #f3e6c8; border-color: var(--ink); }
+  #grips button:disabled { cursor: default; color: #a3abb8; background: repeating-linear-gradient(
+      -45deg, #e4e8ed 0 4px, #dbe0e6 4px 8px); }
+
+
+  /* 뒤에 둘 색 */
+  .field-label { font-size: 13px; margin: 0 0 6px; }
+  #backs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 12px; }
+  #backs button { font: 500 13px/1 var(--font); letter-spacing: 0.12em; padding: 9px 0 8px; border-radius: 6px;
+    border: 1px solid var(--rule); background: #f6f8fa; color: var(--ink); cursor: pointer; }
+  #backs button:hover { border-color: var(--brass); }
+  #backs button[aria-pressed="true"] { background: var(--ink); color: #f3e6c8; border-color: var(--ink); }
+  /* 버튼, 설정 */
+  .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  .actions button { font: 500 13px var(--font); padding: 7px 12px; border-radius: 6px; border: 1px solid var(--rule);
+    background: #f6f8fa; color: var(--ink); cursor: pointer; }
+  .actions button:hover { border-color: var(--brass); }
+  .actions button:disabled { opacity: .45; cursor: default; border-color: var(--rule); }
+  .actions button.stop { background: var(--ink); color: #f6f8fa; border-color: var(--ink); }
+  .actions.two { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .actions.viewrow { margin-top: 12px; justify-content: space-between; align-items: center; }
+  .check { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; }
+  .check input { width: 15px; height: 15px; margin: 0; accent-color: var(--brass); }
+  .actions.stack { display: grid; gap: 6px; }
+  .actions.stack > button { padding: 8px 6px; }
+  /* scramble 진행 막대: 누른 버튼 아래쪽에 얇게 (--p = 0..1) */
+  .actions button { position: relative; overflow: hidden; }
+  .actions button.stop::after { content: ""; position: absolute; left: 0; bottom: 0; height: 3px;
+    width: calc(var(--p, 0) * 100%); background: var(--brass-soft); transition: width 80ms linear; }
+  .actions.two button { padding: 8px 6px; }
+  /* 초기화 확인 창 */
+  #confirm { width: 340px; max-width: calc(100vw - 32px); padding: 20px 22px; border: 0; border-radius: 8px;
+    background: var(--paper); color: var(--ink); box-shadow: 0 12px 40px rgba(15, 20, 34, 0.5); }
+  #confirm::backdrop { background: rgba(15, 20, 34, 0.55); }
+  #confirm h2 { margin: 0 0 6px; }
+  #confirm p { margin: 0 0 16px; }
+  #confirm .actions { justify-content: flex-end; }
+  #confirm #confirm-ok { background: var(--ink); color: #f6f8fa; border-color: var(--ink); }
+  #confirm button:focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
+  .field { display: grid; grid-template-columns: 1fr 128px 40px; align-items: center; gap: 8px; margin: 6px 0;
+    font-size: 13px; }
+  .field output { text-align: right; color: var(--graphite); font-size: 12.5px; }
+  .field input[type="range"] { accent-color: var(--brass); }
+  .check { display: flex; gap: 8px; align-items: center; font-size: 13px; margin: 6px 0; }
+  .check input { accent-color: var(--brass); }
+  button:focus-visible, input:focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
+
+  @media (max-width: 860px) {
+    #app { grid-template-columns: 1fr; grid-template-rows: 58vh auto; height: auto; }
+    aside { border-left: 0; border-top: 1px solid #0f1422; }
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <main id="stage" aria-label="Puzzle">
+    <div id="loading">Loading the puzzle engine</div>
+    <div id="readout">
+      <div class="big" id="bigread"></div>
+      <div class="small" id="smallread" aria-live="polite"></div>
+    </div>
+    <div id="colors" role="group" aria-label="Colors to show"></div>
+    <section id="dialbox" aria-labelledby="h-dial" hidden>
+      <h2 id="h-dial">Turn <span class="help up end"><button type="button" class="q" aria-label="Help" aria-describedby="t-turn">?</button><span role="tooltip" id="t-turn" class="tip">The ball is the block that turns. Press a gold dot (an axis) and drag toward an angle on the wheel. Release on an angle to turn, or in the middle to cancel. Gold-rimmed angles change which grips are open. Press the grip again or Esc to let go.</span></span></h2>
+      <div id="dial">
+        <canvas id="pole" aria-label="Turn dial: press an axis marker and drag toward an angle, release to turn"></canvas>
+        <svg id="wheel" viewBox="0 0 280 280" hidden aria-hidden="true"></svg>
+      </div>
+    </section>
+    <div id="hint"><span class="help up"><button type="button" class="q" aria-label="Help" aria-describedby="t-stage">?</button><span role="tooltip" id="t-stage" class="tip">Drag to look around. Hold Shift and drag to turn the view through the fourth dimension. The colors at the top right show or hide each color wherever its pieces are; Alt+click shows only that color.</span></span></div>
+  </main>
+
+  <aside>
+    <section aria-labelledby="h-puzzle">
+      <h2 id="h-puzzle">Puzzle <span class="help"><button type="button" class="q" aria-label="Help" aria-describedby="t-puzzle">?</button><span role="tooltip" id="t-puzzle" class="tip">Both scrambles start from the solved puzzle. Scramble makes 200 turns that keep the shape, then 20 random turns that may jumble it; Scramble without jumbling makes only the first part. The timer starts with your first turn and stops when the puzzle is solved. Turns of the same grip in a row count as one, and Undo takes a turn back.</span></span></h2>
+      <div class="actions stack">
+        <button id="scr-jumble">Scramble</button>
+        <button id="scr-plain">Scramble without jumbling</button>
+        <div class="actions two">
+          <button id="undo">Undo</button>
+          <button id="reset">Reset puzzle</button>
+        </div>
+      </div>
+    </section>
+
+
+    <section aria-labelledby="h-grip">
+      <h2 id="h-grip">Grip <span class="help"><button type="button" class="q" aria-label="Help" aria-describedby="t-grip">?</button><span role="tooltip" id="t-grip" class="tip">Point at a grip, here or at its dot on the puzzle, to see its block, and click to grab it. Click it again to let go. While you hold one, point at another to compare: pieces in both blocks are brightened, pieces only in the other one are half see-through.</span></span></h2>
+      <div id="grips" role="group" aria-label="Choose a grip"></div>
+    </section>
+
+
+    <section aria-labelledby="h-view">
+      <h2 id="h-view">View <span class="help"><button type="button" class="q" aria-label="Help" aria-describedby="t-view">?</button><span role="tooltip" id="t-view" class="tip">Cell at the back puts that cell at the point at infinity. Stickers that come within the hide angle of the point at infinity are hidden, since they would stretch off the screen. Gaps are angles on the sphere, measured on each side of a cut. Grip centers are marked with a dot, or with a ring when the grip is blocked; they look faint behind pieces.</span></span></h2>
+      <div class="field-label" id="backlabel">Cell at the back</div>
+      <div id="backs" role="group" aria-labelledby="backlabel"></div>
+      <label class="field">Hide near infinity<input id="s3" type="range" min="0" max="1000" step="1" value="397"><output for="s3" id="v3"></output></label>
+      <label class="field">Gap between pieces<input id="s1" type="range" min="0" max="3" step="0.1" value="1.5"><output for="s1" id="v1"></output></label>
+      <label class="field">Gap between colors<input id="s2" type="range" min="0" max="1.5" step="0.05" value="0"><output for="s2" id="v2"></output></label>
+      <div class="actions viewrow">
+        <label class="check"><input id="centers" type="checkbox" checked> Show grip centers</label>
+        <button id="front">Reset view</button>
+      </div>
+    </section>
+  </aside>
+</div>
+<dialog id="confirm" aria-labelledby="confirm-title" aria-describedby="confirm-text">
+  <form method="dialog">
+    <h2 id="confirm-title"></h2>
+    <p id="confirm-text"></p>
+    <div class="actions">
+      <button value="" autofocus>Keep going</button>
+      <button id="confirm-ok" value="ok"></button>
+    </div>
+  </form>
+</dialog>
+<script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
+<script type="importmap">
+{ "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/" } }
+</script>
+<script type="module" src="app.js"></script>
+</body>
+</html>
