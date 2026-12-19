@@ -7,7 +7,7 @@ Claude chat에서 진행한 논의와 구현을 이어받는 노트.
 - 수학 용어 중 고등학교 이후 수준은 영어로 쓴다 (예: stabilizer, coset, stratification).
 - 증명/공식을 설명할 때는 왜 필요한지와 어떤 흐름에서 나왔는지를 같이 설명한다.
 - 직접 요청하지 않은 문제는 풀이를 먼저 주지 않는다.
-- 판정은 exact arithmetic으로 한다 (int, Fraction, sympy, QQ(t)). float는 후보 탐색에만 쓴다.
+- 판정은 exact arithmetic으로 한다 (int, Fraction, sympy, QQ(t)). float는 후보 탐색에만 쓴다. 예외: 시뮬레이터의 열림 판정 (`sphere_fast.py`, 넓이, exact와 대조함).
 
 ## 확정된 모델 결정
 - **Grip:** 공간에 고정된 목록. grip (m, c) = 반공간 {m·x >= c} 하나. normal은 unit이 아니어도 되고, rational로 쓰는 걸 권장.
@@ -28,9 +28,10 @@ Claude chat에서 진행한 논의와 구현을 이어받는 노트.
   - 열림 판정: 스티커가 초평면 양쪽에 다 있으면 막힘. exact (sphere.py). 넓이 합 = 8πρ² 판정도 맞지만 넓이가 transcendental이라 (작은 원호의 ∫κ_g = φ cos β 항) float 필터로만 쓸 수 있다.
     "facet 수가 유한하니 오차 하한이 있다"는 맞지만 하한은 부분합 차이(subset-sum)라 최소 facet 넓이가 아니다.
     시뮬레이터는 넓이 판정을 쓴다 (`sphere_fast.py`, 상대 허용오차 1e-7). exact 판정과의 일치는 `exp_sphere_fast.py`로 확인한다.
-- **Slice와 deep cut은 다루지 않는다.** 코어는 고정이고, 퍼즐 전체 회전은 움직임이 아니다.
+- **Slice와 deep cut은 다루지 않는다.** grip은 공간에 고정이고, 퍼즐 전체 회전은 움직임이 아니다.
 - **회전:** grip을 돌리는 R은 m을 고정하는 아무 rotation (4D cell이면 SO(3) 전체).
-- **State:** 조각별 누적 rotation `orient`. 코어가 고정이므로 전체 회전으로 quotient하지 않는다.
+- **State:** 조각별 누적 rotation `orient`. grip이 공간에 고정이라 state 비교 (`key`, `same_state`)는 전체 회전으로 quotient하지 않는다.
+  단 solved 판정은 전체 회전을 허용한다 (구 16-cell d = 1/2에는 고정된 조각이 없다, `exp_solved.py` 항목).
 - **열림 판정:** grip 초평면 m·x = c가 어떤 조각의 interior도 지나지 않음. 조각이 convex이므로 꼭짓점 값 m·x - c의 부호가 섞이는지로 판정. R이 m을 고정하므로 시작 순간에 열려 있으면 회전 전체가 가능하다.
 - **Stop:** rigid stop만 허용한다 (열린 cut들의 공통 stabilizer가 trivial이어서 R이 유일하게 정해지는 위치).
   - semi-rigid(circle 위 stop을 거쳐 rigid에 도달)는 보류. 없을 거라고 추측하지만 증명되지 않았다.
@@ -78,14 +79,12 @@ Claude chat에서 진행한 논의와 구현을 이어받는 노트.
 - `exp_3x4.py` — 3^4에서 θ 회전 뒤 grid 움직임 탐색. 인자 `[depth] [start] [end]`.
 - `exp_heli.py` — Helicopter Cube 검증.
 - `exp_16cell.py` — 16-cell 90° jumbling exact 확인. 인자 `[depth 분자] [depth 분모]`.
-- `sim_poly.py` — 이전 polytope 시뮬레이터 API (참고용, 화면은 더 이상 안 씀).
+- `sim_poly.py` — 이전 polytope 시뮬레이터 API (참고용, 화면은 더 이상 안 씀). `Sim(num, den)`: `init_json`, `state_json`(조각별 orient + patches), `select`, `apply`, `undo`, `reset`.
+  이때의 화면: 겉면만 (스티커 + jumbling으로 드러난 내부 면) 4D perspective projection. 조각을 덩어리로 그리면 w 깊이가 다른 조각끼리 겹친다.
+  스티커만 그리면 jumbling 뒤에 구멍처럼 보인다: 단면 P∩H가 T_d 대칭뿐이라 jumbling (O \ A₄ = 반사 × 중심 반전)이 단면을 뒤집고 H 위의 내부 면이 드러난다.
 - `sim.py` — 시뮬레이터용 Python API (구 모델). `python sim.py build [num den]`이 `web/sphere_<num>_<den>.json`을 만든다
   (FastSphere 데이터 + 스티커별 경계 면, d=1/3에서 2.6MB 6초, d=1/2(현재)에서 1.1MB 1.8초). 스티커 = 조각 ∩ orthant (orthant = 16-cell cell의 radial projection = 색).
   브라우저는 `Sim.from_json`으로 불러오기만 한다 (불러오기 0.24초, select 0.15초, apply 0.02초, CPython 기준).
-  아래 `Sim(num, den)` 설명은 이전 polytope 버전 (sim_poly.py).
-- (이전) `sim.py` — 시뮬레이터용 Python API (Pyodide에서 돈다). `Sim(num, den)`: `init_json`(처음 꼭짓점 + facet별 경계 삼각형 + 색, 한 번만),
-  `state_json`(조각별 orient만), `select(g)`(stop 목록 float R, 움직이는 조각, pole view 데이터), `apply(k)`(exact R 적용), `undo`, `reset`.
-  회전은 꼭짓점 순서와 incidence를 안 바꾸므로 topology는 처음 한 번만 보낸다. 판정은 전부 cube.py exact, JS로는 float만 넘긴다.
 - `web/index.html`, `web/app.js` — 시뮬레이터 화면 (three.js + Pyodide, CDN). `../cube.py`, `../sim.py`를 fetch해서 Pyodide에 넣는다.
   - 디자인 "관측 기구": 무대 #1d2436, 패널 차트 종이 #e9edf1, 먹 #1e2a3f, 황동 #a88236, 글꼴 IBM Plex Sans 하나. 화면 문구는 영어.
     다이얼 = 잡은 grip의 블록을 그린 공 + 금색 점 (축 끝점). pole 점/고리, 0~180° 눈금, Stops 표는 패널이 난잡해서 뺐다.
@@ -113,7 +112,7 @@ Claude chat에서 진행한 논의와 구현을 이어받는 노트.
     패널 도움말은 제목 줄 전체 폭으로 펼친다 (패널 밖으로 잘리지 않게). "Holding grip ++++" 줄은 뺐다 (눌린 grip 버튼이 같은 정보).
     상태 문구도 뺐다 (사용자 결정): 휠 결과 안내 ("Release to turn …", 열리는 grip 수), "N pieces turn with this grip", 막힌 grip 알림.
     jumbling 여부는 휠의 금색 테두리로만 보인다. 막힌 grip은 스티커를 눌러도 잡지 않는다. 계산 중 안내 줄 ("Finding stops …")도 뺐다: 계산 중에는 마우스 커서만 progress 로 바뀐다.
-  - (구 모델, 현재) 본체 = S^3의 stereographic projection. view 좌표 w = +1 (처음엔 cell ++++ 중심)이 원점, 극 w = −1.
+  - 본체 = S^3의 stereographic projection. view 좌표 w = +1 (처음엔 cell ++++ 중심)이 원점, 극 w = −1.
     극이 든 색(극에 가장 가까운 grip normal의 orthant)에 지금 들어가 있는 스티커만 숨긴다 (조각 단위로 숨기면 이웃 색까지 빠져 구멍이 남).
     View 패널의 "Cell at the back" 버튼 16개 (cell 이름 ++++ 등, 색 견본에서 바꿈: 숨김 기준은 색이 아니라 위치라서, 섞이면 색 견본이 틀린 정보가 된다).
     그 cell 자리에 있는 스티커는 색과 상관없이 숨긴다 (사용자 확인). 누르면 V4[3] = −m̂ (극이 그 cell 중심)으로, 나머지 행은 지금 시점에서 Gram-Schmidt해서
@@ -136,7 +135,6 @@ Claude chat에서 진행한 논의와 구현을 이어받는 노트.
     jumbling 뒤 반투명끼리 겹친 모습이 이상해서 (깊이 먼저 쓰기로 앞 껍질이 뒤를 가림 → 삼각형 정렬로 고쳐도) 버렸다. 그보다 전의 "뒤 cell 색은 어디서나 숨김"은 그 색이 안쪽으로 들어오면 구멍이 생겨서 버렸다.
     그리기: 꼭짓점 색 rgba, 그룹 0 불투명 / 1 잡기·hover 로 흐려진 반투명 (alpha ≥ 0.12, 깊이 먼저 쓰기: 앞 껍질만 보임) / 2 아주 흐림 (그냥 섞기: 막처럼 뒤를 가리지 않게).
     회전 미리보기의 마지막 R = exact R (오차 0) 확인. `window.__hidden` = 숨긴 스티커 수 (확인용).
-    (이전 orthant 기준일 때의 관찰) orthant 경계가 극에서 30°까지 와서 이웃 4색이 큰 껍질이 되어 나머지를 감싼다 (그림 반지름 약 tan 75°). 카메라는 `fitCamera`로 맞춘다.
     스티커 경계 면은 chart loop를 THREE.ShapeUtils로 삼각분할하고, 4D 길이 0.16보다 긴 모서리를 같은 중점으로 쪼개며 구면 위로 올린다 (틈 없음).
     세밀함은 스티커마다 다르다 (사용자 요청: 크게 보이는 조각은 세밀하게, 작은 조각은 거칠게). 단계 LM = 0.32/0.16/0.08/0.04 (모서리 상한),
     경계 샘플 간격도 비례 (0.16 ↔ π/20). stereographic 배율이 1/(1 − p·x) 라 화면 모서리 길이 ≈ LM·f, f = 스티커 (단계 0 메시) 꼭짓점 배율의 80번째 백분위.
@@ -152,7 +150,6 @@ Claude chat에서 진행한 논의와 구현을 이어받는 노트.
     (기본 1.5), Gap between colors 0~1.5° (기본 0, 사용자 지정), 경계 한쪽당. 바꾸면 면 → 메시 → 버퍼를 다시 만든다 (`regap`). 끄는 동안 (input)은
     거칠게 (경계 샘플 π/8, 모서리 상한 0.45, 약 140ms, 넓이 확인 생략), 놓으면 (change) 정밀하게 (π/20, 0.16, 250~380ms, 그중 면 계산 66ms). JS 판 대조 (node, 틈 0/0, 1.5/0.5, 3/1의 스티커 960개): 면 수 3648 모두 같음, 넓이 차 최대 2e-15.
     극 S 를 고를 때 동점이면 float 순서로 다른 조건이 뽑혀 chart loop 좌표가 달라지는 면이 있다 (같은 영역). meshBad 0 (네 가지 틈).
-    `python sim.py build 1 2 <a> <b>` 의 미리 offset 한 파일은 이제 안 쓴다.
     cons 에는 실제 facet 에 더해 스티커 영역에 모서리/꼭짓점으로만 닿는 grip cut 과 orthant 벽도 들어 있다 (7번째 값 = 1, `sim._sticker_cons`, 닿음은 exact:
     q ∩ H 가 q 의 face 이고 그 face 에서 min |x|² <= 1 <= max |x|²). 시작 상자 면은 뺀다 (구에 한 점으로만 닿고 이웃 없음).
     이유 (사용자 발견): 색 틈 > 조각 틈이면 색 벽에 모서리로만 닿는 스티커가 조각 틈만큼만 물러나 삐죽 나왔다 ("군더더기 조건은 offset 뒤에도 군더더기"는
@@ -165,15 +162,10 @@ Claude chat에서 진행한 논의와 구현을 이어받는 노트.
     조건 v·x <= e 는 v̂ 에서 각 β 밖이라는 뜻이고 offset 하면 cos(β+ε) 가 된다 (여전히 초평면). 교집합의 offset = 각 offset 의 교집합
     (바깥까지 거리 = 최솟값)이라 조건마다 따로 옮기면 정확하다. e = 0 (orthant 벽)은 색 틈, 나머지는 조각 틈. 회전과 commute 하므로 한 번만 계산.
     offset 뒤에는 접촉이 generic 해져서 `true_facets` 대신 모든 조건을 후보로 쓴다. 1.5°/0.5°: 스티커 320개 모두 남음, 면 수 1216 그대로,
-    겉넓이 61~79%, meshBad 0, build 7.8초. 데이터에 `gap`이 있으면 화면 축소(s1, s2)와 슬라이더를 끈다.
-    (이전) 조각 중심 쪽 축소(s1) 다음 스티커(색) 중심 쪽 축소(s2), 둘 다 projection 뒤 R^3에서. 스티커 클릭 = 그 스티커가 가장 깊이 들어간 grip.
-  - (이전 polytope 모델) 본체는 겉면만: 스티커 + `state_json`의 patches(드러난 내부 면, 회색). 드래그 중에는 patch 대신 grip 초평면 위 facet 전체를 그린다
-    (그 사이의 노출은 각도마다 달라서 exact 계산을 매 프레임 할 수 없음). "조각 전체 보기"는 확인용 (겹침 생김).
-  - 파일: `../cube.py`, `../sphere.py`, `../sphere_fast.py`, `../sim.py`, `sphere_1_2.json`을 fetch한다 (`DATA_FILE`). `sphere_1_3.json`은 이전 d.
+    겉넓이 61~79%, meshBad 0, build 7.8초.
+  - 파일: `../cube.py`, `../sphere.py`, `../sphere_fast.py`, `../sim.py`, `sphere_1_2.json`을 fetch한다 (`DATA_FILE`). 다른 d의 데이터는 `sim.py build`로 다시 만든다 (저장소에는 d = 1/2만).
   로컬 실행: 프로젝트 루트에서 `python -m http.server 8765` 후 http://localhost:8765/web/ (`.claude/launch.json`의 `puzzle-web`).
-  - 본체: 조각 축소 → facet 축소 → 4D perspective projection (눈 w = 6, 처음에 cell ++++가 눈 쪽). facet은 조각마다 back-facet culling
-    (convex 조각이라 앞 facet들이 그 조각의 projection을 정확히 덮는다). 스티커가 하나도 안 보이는 조각은 기본으로 숨긴다.
-  - 조작 (축 + 각도 휠, 자유 드래그는 폐기 — 가능한 회전이 직관적으로 안 보였음): 스티커 클릭 또는 grip 버튼으로 grip 선택.
+  - 조작 (축 + 각도 휠, 자유 드래그는 폐기 — 가능한 회전이 직관적으로 안 보였음): grip 버튼이나 grip 중심 점으로 grip 선택.
     stop R_k를 m^⊥ (다이얼 3D, R3 = B R Bᵀ)에서 축 a + 각 θ로 나누고 같은 축끼리 묶는다 (축 방향은 첫 nonzero 성분이 양수가 되게, 각도를 맞춰 뒤집음).
     잡은 grip 놓기: 눌린 grip 버튼을 다시 누르거나 Esc (`releaseGrip`).
     grip을 잡으면 본체에서 나머지 조각을 거의 투명하게 그린다 (GHOST = 0.025, depthWrite 없음; 4.5% 는 수십 겹이 쌓여 가운데가 뿌옇게 보여서 낮춤 (사용자 결정). 비교용 `window.__setGhost`). 삼각형을 도는 조각 먼저/나머지 뒤로 써서
@@ -312,26 +304,13 @@ Claude chat에서 진행한 논의와 구현을 이어받는 노트.
   (16-cell에서 cos -1/2 grip이 예상과 달리 열린 이유). 후보를 놓치지는 않지만 "맞물리는 cut 개수"가 부정확할 수 있다.
 - 후보 개수는 cell symmetry로 동치인 것을 중복으로 센다. 양쪽 symmetry로 묶어서 정리해야 한다.
 - 120-cell, 600-cell 후보의 exact 검증 (120-cell은 Q(√5) 계산이 필요해서 sympy 경로나 QQ(√5) field가 필요).
-- 16-cell d=1/3 실제 퍼즐 (120-cell보다 우선):
-  - `available_turns`는 구현 완료. 시뮬레이터는 grip을 클릭할 때마다 계산한다 (드래그하는 동안 끝남).
-  - 배포 구조: GitHub Pages 정적 페이지 + Pyodide(브라우저 안 Python)로 `cube.py` 계산, 화면은 JS. 서버 없음.
-    (사용자의 기존 프로젝트 CutPatternExplorer가 같은 구조: Pyodide + 직접 짠 JS.) Pyodide에도 numpy가 있다.
-  - 조작 방식: cell(grip) 선택 → 작은 3D view에서 마우스 드래그로 Stab(m) = SO(3) 회전 → 놓으면 스냅.
-    view에는 pole을 그린다: 초평면 v·x = d의 pole p = v/d를 m^⊥로 projection한 3D 점, 색 = m·p.
-    움직이는 점(블록을 가르는 초평면)과 고정 마커(grip)가 같은 색끼리 겹치면 cut 일치이고, 독립인 D-2쌍이 겹치면 rigid stop.
-    스냅 = {I} ∪ available_turns 중 SO(3) geodesic 거리가 가장 가까운 것 (비교는 float, 적용은 exact R).
-  - 시뮬레이터 동작 확인 (브라우저): 선택, 드래그 스냅(120°), 표에서 jumbling 적용(열린 grip 8/16, 드러난 내부 면 회색), undo, Shift 4D 회전, 스티커 클릭 선택.
-    처음 로딩(Pyodide + numpy + 퍼즐 생성) 10~15초, grip 선택 1~2초, 회전 적용(겉면 계산 포함) 2~3초.
-  - 4D 본체 view (확정): 퍼즐 몸체의 겉면만 그린다 = 스티커 + jumbling으로 드러난 내부 면(회색, Python에서 exact 차집합으로 계산).
-    조각별 축소는 유지해서 같은 조각의 면들이 한 덩어리로 보이게 한다. 조각 덩어리 보기는 확인용 옵션.
-    이유: 조각을 덩어리로 그리면 w 깊이가 다른 조각끼리 projection이 겹친다 (4D 가려짐 처리가 없음, 조각별 back-facet culling으로는 못 막음).
-    겉면은 solved에서 projection이 겹치지 않고, jumbling 뒤 튀어나온 곳에서만 진짜 4D 가려짐이 남는다.
-  - 화면 디자인: "관측 기구" 방향 (pole view를 눈금 링이 있는 천구 다이얼로, 화면의 중심 요소. 나머지는 조용하게).
-  - (이전 안, 폐기) 조각을 자기 중심 쪽으로 축소한 뒤 4D -> 3D perspective projection해서 3D 볼록 덩어리로 그린다.
-    스티커만 그리고 back-cell culling하는 방식은 jumbling 뒤에 깨진다: 단면 P∩H가 T_d 대칭뿐이라
-    jumbling(O \ A₄ = 반사 × 중심 반전)이 단면을 뒤집고, H 위의 내부 면이 겉면으로 드러나서 구멍처럼 보인다.
-    스티커 색은 원래 바깥면인 facet에만 칠한다 (`cut_polytope`에서 cut index < len(outer)인 것). 나머지 면은 회색.
+- 회전 애니메이션이 300ms에 4~5프레임이다 (다시 그리기 45~85ms). 꼭짓점의 4D 회전과 투영을 vertex shader로 옮기면 빨라질 것 (안 해 봄).
+- 1024×768에서는 다이얼이 퍼즐 오른쪽 아래를 꽤 가린다.
 - 다중 symbolic 각도(slack 누적)는 1차원 decomposition으로는 안 된다. Gröbner basis 등이 필요.
+
+## 배포
+- 저장소 `loocookie/FormalizedCube` (공개), GitHub Pages가 `main`의 루트를 그대로 올린다: https://loocookie.github.io/FormalizedCube/ (루트 `index.html`은 `web/`로 넘긴다).
+- 서버 없음: 정적 페이지 + Pyodide(브라우저 안 Python, numpy 포함). `main`에 push하면 다시 배포된다.
 
 ## 실행 환경
 - 외부 패키지: sympy (param.py), numpy와 scipy (jumble_candidates.py). cube.py는 표준 라이브러리만으로 돌고, numpy가 있으면 `available_turns`가 빨라진다.
