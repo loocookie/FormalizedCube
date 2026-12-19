@@ -74,7 +74,7 @@ let animating = false;
 // 모서리 길이다. 삼각형 예산 TRI_BUDGET 안에서, 모두 단계 0 에서 시작해 LM·f 가 가장 큰 스티커부터 한 단계씩 올린다
 // (`chooseLevels`, 멈춰 있을 때만). 삼각형 수는 캐시가 있으면 실제 수, 없으면 단계 0 × 4.6^단계 로 어림 (4^단계 로는 30% 넘침).
 // f = 단계 0 메시 꼭짓점 배율의 LV_PCT 백분위. 처음엔 가장 가까운 점 하나로 목표 길이를 맞췄는데, 한쪽 끝만 무한점에 가까운
-// 큰 스티커가 통째로 세밀해져서 삼각형이 138만 개 (균일 0.16 의 약 9배) 가 됐다. 매 프레임 다시 그리는 시간이 삼각형 수에 비례해서 예산을 둔다.
+// 큰 스티커가 통째로 세밀해져서 삼각형이 138만 개 (균일 0.16 의 약 9배) 가 됐다. 메시를 만드는 시간이 삼각형 수에 비례해서 예산을 둔다.
 // 단계별 메시는 스티커의 처음 좌표로 만들어 캐시한다 (회전과 무관). 틈을 바꾸면 캐시를 비운다.
 // 틈 슬라이더를 끄는 동안은 모든 스티커를 거친 단계 (COARSE) 하나로.
 const LM = [0.32, 0.16, 0.08, 0.04], LV_PCT = 0.8, TRI_BUDGET = 145000;   // 균일 0.16 일 때의 삼각형 수 (145384) 와 같게
@@ -168,18 +168,44 @@ function faceMesh(f, out) {
 }
 
 // 전체 메시: 꼭짓점의 처음 4D 좌표 X0, 꼭짓점별 스티커, 스티커별 (조각, 색, 꼭짓점 범위)
-let X0, vSticker, TRI, stickers;
+let X0, N0, vSticker, TRI, stickers;   // N0 = 꼭짓점의 4D normal (faceNormals)
 const meshBad = [];          // 넓이가 안 맞는 면 (삼각분할 확인용)
 window.__meshBad = meshBad;
 let gapEps = [0, 0];          // 지금 틈 (라디안): [조각, 색]
+// 면의 4D normal: 면은 초평면 n̂·x = d 위에 있으므로, 점 x 에서 S³ 안의 normal 은 n̂ 을 S³ 의 접공간으로 projection 한 n̂ − (n̂·x) x.
+// stereographic projection 이 등각이라, 이 벡터를 미분으로 옮기면 화면에서도 면에 수직이다 (vertex shader).
+// 부호는 삼각형의 감긴 방향에 맞춘다 (DoubleSide 조명이 gl_FrontFacing 으로 normal 을 뒤집으므로):
+// view 의 원점 x = e₄ 에서 R³ 의 (e1 × e2)·n > 0 은 det[x, e1, e2, n] < 0 과 같고, 회전 (det +1) 과 위치에 따라 바뀌지 않는다.
+// 가는 조각 삼각형은 구면 위로 올리면서 접혀 반대로 감기기도 한다 → 꼭짓점 순서를 바꿔 맞춘다.
+function faceNormals(f, out, p0, t0) {
+  const [a, b, c] = [f.U1, f.U2, f.N0];
+  const d3 = (i, j, k) => a[i] * (b[j] * c[k] - b[k] * c[j]) - a[j] * (b[i] * c[k] - b[k] * c[i]) + a[k] * (b[i] * c[j] - b[j] * c[i]);
+  let n = [d3(1, 2, 3), -d3(0, 2, 3), d3(0, 1, 3), -d3(0, 1, 2)];
+  const l = Math.hypot(...n);
+  n = n.map((t) => t / l);
+  for (let i = p0; i < out.pts.length; i++) {
+    const x = out.pts[i], c0 = dot4(n, x), v = n.map((t, k) => t - c0 * x[k]), lv = Math.hypot(...v) || 1;
+    out.nrm.push(v.map((t) => t / lv));
+  }
+  const ds = [];
+  let sum = 0;
+  for (let q = t0; q < out.tris.length; q++) {
+    const [i, j, k] = out.tris[q], x = out.pts[i];
+    const d = det4([x, out.pts[j].map((t, r) => t - x[r]), out.pts[k].map((t, r) => t - x[r]), out.nrm[i]]);
+    ds.push(d); sum += d;
+  }
+  if (sum > 0) for (let i = p0; i < out.nrm.length; i++) out.nrm[i] = out.nrm[i].map((t) => -t);
+  ds.forEach((d, q) => { if (d * sum < 0) { const [i, j, k] = out.tris[t0 + q]; out.tris[t0 + q] = [i, k, j]; } });
+}
 function stickerMesh(st, si, lv) {  // 캐시된 단계별 메시 (처음 좌표)
   if (st.lv[lv]) return st.lv[lv];
   const faces = stickerFaces(st.cons, gapEps[0], gapEps[1], stepOf(lv));
-  const out = { pts: [], tris: [] };
+  const out = { pts: [], nrm: [], tris: [] };
   LMAX = lmOf(lv);
   for (const f of faces) {
-    const t0 = out.tris.length;
+    const t0 = out.tris.length, p0 = out.pts.length;
     faceMesh(f, out);
+    faceNormals(f, out, p0, t0);
     // 확인: 메시 넓이 (평평한 삼각형이라 조금 작게 나옴) vs 계산한 넓이
     if (lv === COARSE || f.area === undefined) continue;
     let A = 0;
@@ -196,21 +222,35 @@ function stickerMesh(st, si, lv) {  // 캐시된 단계별 메시 (처음 좌표
   return out;
 }
 function buildMeshes() {
-  const pts = [], tris = [], vs = [];
+  const outs = G.stickers.map((s, si) => stickerMesh(s, si, s.level));
+  const nv = outs.reduce((t, o) => t + o.pts.length, 0), nt = outs.reduce((t, o) => t + o.tris.length, 0);
+  X0 = new Float64Array(nv * 4); N0 = new Float32Array(nv * 4);
+  vSticker = new Int32Array(nv); TRI = new Uint32Array(nt * 3);
+  let v = 0, t = 0;
   stickers = G.stickers.map((s, si) => {
-    const out = stickerMesh(s, si, s.level);
-    const v0 = pts.length;
-    for (const p of out.pts) { pts.push(p); vs.push(si); }
-    for (const [a, b, c] of out.tris) tris.push([v0 + a, v0 + b, v0 + c]);
-    return { piece: s.piece, color: s.color, ocons: s.ocons, v0, v1: pts.length, cen: out.cen };
+    const out = outs[si], v0 = v, t0 = t;
+    for (let i = 0; i < out.pts.length; i++, v++) { X0.set(out.pts[i], v * 4); N0.set(out.nrm[i], v * 4); vSticker[v] = si; }
+    for (const [a, b, c] of out.tris) { TRI[t++] = v0 + a; TRI[t++] = v0 + b; TRI[t++] = v0 + c; }
+    return { piece: s.piece, color: s.color, src: s, v0, v1: v, t0, t1: t, cen: out.cen };   // t0, t1 = TRI 안의 범위
   });
-  X0 = new Float64Array(pts.length * 4);
-  pts.forEach((p, i) => X0.set(p, i * 4));
-  vSticker = Int32Array.from(vs);
-  TRI = Int32Array.from(tris.flat());
 }
 // 스티커마다 단계를 다시 고른다 (지금 시점·상태 기준). 바뀐 게 있으면 메시와 버퍼를 다시 만들고 true.
 // 숨긴 스티커는 가장 거친 단계로 (안 그려지므로).
+// 숨김 판정: 스티커 영역 (틈 준 조건 ocons) 위 p·x 의 최댓값 >= cos(hideDeg) 인가 (p = 무한점의 object 좌표).
+// 정확한 계산은 스티커당 약 60µs 라 320개를 매 프레임 하면 15ms 이상이다. 그래서 먼저 영역을 품는 cap (중심 q, 각반지름 ρ) 으로 거른다:
+// ∠(p, q) − ρ > hideDeg 이면 영역 전체가 멀다. ρ 는 −maxDotOnRegion(−q) = 영역 위 q·x 의 최솟값에서 나온다.
+// 걸러지지 않은 것만 정확히 계산하고, p 가 그대로면 지난 값을 쓴다. 결과는 매번 정확히 계산한 것과 같다.
+function nearInfinity(st, p) {
+  if (!st.cap) {
+    const c = stickerMesh(st, -1, st.lv[0] ? 0 : st.level === COARSE ? COARSE : 0).cen, l = Math.hypot(...c), q = c.map((t) => t / l);
+    const mn = -maxDotOnRegion(st.ocons, q.map((t) => -t));
+    st.cap = { q, rho: Number.isFinite(mn) && l > 1e-9 ? Math.acos(Math.max(-1, Math.min(1, mn))) + 1e-5 : Infinity };
+  }
+  if (Math.acos(Math.max(-1, Math.min(1, dot4(p, st.cap.q)))) - st.cap.rho > hideDeg * Math.PI / 180 + 1e-5) return false;
+  const k = st.near;
+  if (!k || k.p[0] !== p[0] || k.p[1] !== p[1] || k.p[2] !== p[2] || k.p[3] !== p[3]) st.near = { p, v: maxDotOnRegion(st.ocons, p) };
+  return st.near.v >= HIDE_COS - 1e-9;       // 여유: 판정용 shrink (1e-6 rad) 로 무한점을 품어도 1 보다 조금 작다
+}
 function chooseLevels() {
   if (!S) return false;
   const pole = [0, 1, 2, 3].map((a) => -V4[3][a]);
@@ -222,7 +262,7 @@ function chooseLevels() {
     const m0 = stickerMesh(st, si, 0);
     base[si] = m0.tris.length;
     total += base[si];
-    if (maxDotOnRegion(st.ocons, pr) >= HIDE_COS - 1e-9) { f[si] = 0; return; }   // 숨김: 단계 0 그대로
+    if (nearInfinity(st, pr)) { f[si] = 0; return; }   // 숨김: 단계 0 그대로
     const fs = m0.pts.map((x) => 1 / Math.max(1e-9, 1 - (pr[0] * x[0] + pr[1] * x[1] + pr[2] * x[2] + pr[3] * x[3])));
     fs.sort((a, b) => a - b);
     f[si] = fs.length ? fs[Math.min(fs.length - 1, Math.floor(LV_PCT * fs.length))] : 0;
@@ -281,8 +321,11 @@ sun.position.set(3, 5, 4);
 camera.add(sun);
 scene.add(camera);
 
-let geo, mesh, triSticker, positions, normals, colors, Y, ZBUF, VN;
-let NOPAQUE = 0;
+// 회전과 투영은 vertex shader 가 한다 (전에는 매 프레임 JS 가 모든 꼭짓점의 위치, normal, 색을 다시 썼다: 45~85ms).
+// 꼭짓점마다 고정: 처음 4D 좌표 x4, 4D normal n4, (조각, 스티커) 번호 → 메시가 바뀔 때만 올린다.
+// 프레임마다: 조각별 행렬 V4·preview·orient (pieceTex, 조각당 texel 4개 = 행 4개). 바뀔 때만: 스티커별 색 + 불투명도 (stickerTex),
+// 그리는 순서와 숨김 (index, 스티커 단위).
+let geo, mesh, pieceTex, stickerTex, drawn = null;   // drawn = 스티커별 지금 그리는 그룹 (3 = 숨김)
 let colorOn = null, savedColors = null;    // 색별 보이기 (본체 오른쪽 위 견본). 다이얼 공에는 적용하지 않는다
 // 숨김 = 스티커의 어느 부분이라도 무한점에서 hideDeg 안 (색과 상관없음) + 색 체크리스트에서 끈 색. 반투명 흐리기는 없음 (사용자 결정).
 // 무한점 근처는 투영하면 무한대로 뻗거나 너무 커지기 때문. 판정은 메시 꼭짓점이 아니라 그려지는 영역 (틈 준 조건 st.ocons) 전체로:
@@ -299,42 +342,71 @@ let paletteHex = null;
 const PALETTE = ["#f2f2ee", "#15ffea", "#00aa6a", "#ffbf15", "#559595", "#aabfff", "#d46abf", "#5580ea", "#bf95ff", "#d4556a", "#00bfff", "#eaaad4", "#95aa00", "#ffbf95", "#d46a00", "#aaeaaa"];
 
 let depthMesh = null;
+const texUniforms = { pieceTex: { value: null }, stickerTex: { value: null } };
+// y = x'/(1 + w) (view 좌표 (x', w)), normal 은 그 미분: n'/(1 + w) − x' n_w/(1 + w)² ∥ n' − y n_w.
+const VERT_HEAD = `#include <common>
+attribute vec4 x4;
+attribute vec4 n4;
+attribute vec2 ids;
+uniform highp sampler2D pieceTex;
+uniform highp sampler2D stickerTex;
+varying vec4 vPaint;
+invariant gl_Position;
+vec4 toView(vec4 u) {
+  int p = int(ids.x + 0.5);
+  return vec4(dot(texelFetch(pieceTex, ivec2(0, p), 0), u), dot(texelFetch(pieceTex, ivec2(1, p), 0), u),
+              dot(texelFetch(pieceTex, ivec2(2, p), 0), u), dot(texelFetch(pieceTex, ivec2(3, p), 0), u));
+}
+vec3 project4(vec4 u) { vec4 x = toView(u); return x.xyz / (1.0 + x.w); }
+`;
+function onGPU(mat, key) {
+  mat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, texUniforms);
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', VERT_HEAD)
+      .replace('#include <beginnormal_vertex>', 'vec4 nv4 = toView(n4);\nvec3 objectNormal = normalize(nv4.xyz - project4(x4) * nv4.w);')
+      .replace('#include <begin_vertex>', 'vec3 transformed = project4(x4);\nvPaint = texelFetch(stickerTex, ivec2(int(ids.y + 0.5), 0), 0);');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec4 vPaint;')
+      .replace('#include <color_fragment>', 'diffuseColor *= vPaint;');
+  };
+  mat.customProgramCacheKey = () => key;
+  return mat;
+}
+// 재질 0 = 보통, 1 = 블록 밖의 조각 (반투명).
+// 반투명 면끼리는 순서대로 섞어야 맞는데 깊이 버퍼는 그 순서를 못 준다. 그래서 반투명 부분의 깊이만 먼저 쓰고 (depthMesh),
+// 같은 깊이인 곳에만 색을 섞는다: 픽셀마다 가장 앞의 반투명 껍질 하나만 보이고, 그 뒤의 불투명 블록은 비쳐 보인다.
+// (두 재질이 같은 깊이를 내야 하므로 shader 에 invariant gl_Position.)
+// 그리는 순서: 불투명 블록 (mesh 그룹 0) → 반투명 깊이 (depthMesh 그룹 1, renderOrder 1) → 반투명 색 (투명 목록).
+// 그룹 2 = 아주 흐린 면 (FAINT 미만): 깊이 먼저 쓰기 없이 그냥 섞는다 (막이 되어 뒤를 가리지 않게).
+// 반투명은 잡기/hover 강조에서만 생긴다 (뒤 cell·무한점 흐리기는 없앰, 사용자 결정).
+const faded = () => onGPU(new THREE.MeshLambertMaterial({ side: THREE.DoubleSide, transparent: true, depthWrite: false }), 's3-lambert');
+const mainMats = [onGPU(new THREE.MeshLambertMaterial({ side: THREE.DoubleSide }), 's3-lambert'), faded(), faded()];
+const depthMats = [new THREE.MeshBasicMaterial({ visible: false }),
+  onGPU(new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.DoubleSide }), 's3-depth'), new THREE.MeshBasicMaterial({ visible: false })];
+function floatTex(w, h) {
+  const t = new THREE.DataTexture(new Float32Array(w * h * 4), w, h, THREE.RGBAFormat, THREE.FloatType);
+  t.needsUpdate = true;                          // 기본 필터가 Nearest, colorSpace 변환 없음
+  return t;
+}
 function buildBuffers() {
-  // 틈을 바꾸면 메시가 통째로 바뀌므로 다시 만든다
+  // 틈이나 세밀함을 바꾸면 메시가 통째로 바뀌므로 다시 만든다
   if (mesh) { scene.remove(mesh); scene.remove(depthMesh); geo.dispose(); }
-  const nt = TRI.length / 3;
-  positions = new Float32Array(nt * 9);
-  normals = new Float32Array(nt * 9);
-  colors = new Float32Array(nt * 12);
-  triSticker = new Int32Array(nt);
-  Y = new Float64Array(X0.length / 4 * 3);   // 투영한 3D 좌표 (shrink 전)
-  ZBUF = new Float32Array(X0.length / 4 * 3);
-  VN = new Float32Array(X0.length / 4 * 3);
+  if (!pieceTex) {
+    texUniforms.pieceTex.value = pieceTex = floatTex(4, G.pieces);
+    texUniforms.stickerTex.value = stickerTex = floatTex(stickers.length, 1);
+  }
+  const ids = new Float32Array(vSticker.length * 2);
+  for (let v = 0; v < vSticker.length; v++) { ids[v * 2] = stickers[vSticker[v]].piece; ids[v * 2 + 1] = vSticker[v]; }
   geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage));
-  geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3).setUsage(THREE.DynamicDrawUsage));
-  geo.setAttribute('color', new THREE.BufferAttribute(colors, 4).setUsage(THREE.DynamicDrawUsage));   // rgba
-  // 재질 0 = 보통, 1 = 블록 밖의 조각 (반투명).
-  // 반투명 면끼리는 순서대로 섞어야 맞는데 깊이 버퍼는 그 순서를 못 준다. 그래서 반투명 부분의 깊이만 먼저 쓰고 (depthMesh),
-  // 같은 깊이인 곳에만 색을 섞는다: 픽셀마다 가장 앞의 반투명 껍질 하나만 보이고, 그 뒤의 불투명 블록은 비쳐 보인다.
-  // 그리는 순서: 불투명 블록 (mesh 그룹 0) → 반투명 깊이 (depthMesh 그룹 1, renderOrder 1) → 반투명 색 (투명 목록).
-  // 그룹 2 = 아주 흐린 면 (FAINT 미만): 깊이 먼저 쓰기 없이 그냥 섞는다 (막이 되어 뒤를 가리지 않게).
-  // 반투명은 잡기/hover 강조에서만 생긴다 (뒤 cell·무한점 흐리기는 없앰, 사용자 결정).
-  // 불투명도는 꼭짓점 색의 alpha 로 준다 (스티커마다 다름).
-  mesh = new THREE.Mesh(geo, [
-    new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }),
-    new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, transparent: true, depthWrite: false }),
-    new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, transparent: true, depthWrite: false }),
-  ]);
-  scene.add(mesh);
-  depthMesh = new THREE.Mesh(geo, [
-    new THREE.MeshBasicMaterial({ visible: false }),
-    new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.DoubleSide }),
-    new THREE.MeshBasicMaterial({ visible: false }),
-  ]);
+  geo.setAttribute('x4', new THREE.BufferAttribute(Float32Array.from(X0), 4));
+  geo.setAttribute('n4', new THREE.BufferAttribute(N0, 4));
+  geo.setAttribute('ids', new THREE.BufferAttribute(ids, 2));
+  geo.setIndex(new THREE.BufferAttribute(new Uint32Array(TRI.length), 1).setUsage(THREE.DynamicDrawUsage));
+  geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1);   // 위치를 CPU 가 모르므로 화면 밖 거르기는 끈다 (frustumCulled)
+  drawn = null;
+  mesh = new THREE.Mesh(geo, mainMats);
+  depthMesh = new THREE.Mesh(geo, depthMats);
   depthMesh.renderOrder = 1;
-  depthMesh.raycast = () => {};
-  scene.add(depthMesh);
+  for (const o of [mesh, depthMesh]) { o.frustumCulled = false; o.raycast = () => {}; scene.add(o); }
   // 16칸 색 (cell = grip 순서). exp_colors.py 후보 2: OKLab 에서 음영을 감안해 고른 16색 (흰색 하나 고정, chroma <= 0.17),
   // 가장 비슷한 색 짝들은 같은 조각에 안 나오는 cell (부호 3개 다름) 에. 흰색이 ++++ 에 오도록 마지막 부호를 뒤집는 대칭을 적용
   // (거리 관계는 그대로). 후보 비교용 ?pal=1|2|3 (palettes.json) 은 남겨 둔다.
@@ -435,134 +507,70 @@ function rebuild() {
   const _t0 = performance.now();
   if (!G || !S) return;
   updateMarks();
-  // offset 데이터면 틈이 이미 들어 있으므로 줄이지 않는다
-  const s1 = 1, s2 = 1;   // (이전 화면 비율 축소. 틈은 이제 S³ offset 이라 줄이지 않는다)
   const pole = [0, 1, 2, 3].map((a) => -V4[3][a]);   // 무한점 (view (0,0,0,-1)) 의 object 좌표
-  const NP = G.pieces;
-  const hide = new Uint8Array(stickers.length);
-  const pc = new Float64Array(NP * 4);        // 조각별 3D 중심 (x, y, z, 개수)
-  const sc = new Float64Array(stickers.length * 4);
-  // 1) 돌리고 투영
-  const mats = new Array(NP);
-  for (let i = 0; i < NP; i++) mats[i] = mat4mul(V4, pieceMatrix(i));
-  const Mobj = new Array(NP);
-  for (let i = 0; i < NP; i++) Mobj[i] = pieceMatrix(i);
+  // 1) 조각별 행렬
+  const Mobj = new Array(G.pieces), pm = pieceTex.image.data;
+  for (let i = 0; i < G.pieces; i++) {
+    const A = Mobj[i] = pieceMatrix(i);
+    for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) {
+      pm[i * 16 + r * 4 + c] = V4[r][0] * A[0][c] + V4[r][1] * A[1][c] + V4[r][2] * A[2][c] + V4[r][3] * A[3][c];
+    }
+  }
+  pieceTex.needsUpdate = true;
+  // 2) 스티커별 색, 불투명도, 그룹 (0 불투명 / 1 반투명 / 2 아주 흐림 / 3 숨김)
+  const held = !!(sel && sel.open), paint = stickerTex.image.data, next = new Uint8Array(stickers.length);
+  let nHidden = 0;
   for (let si = 0; si < stickers.length; si++) {
-    const st = stickers[si], M = mats[st.piece], Mo = Mobj[st.piece];
-    // 숨김 판정: 무한점을 object 좌표로 (Moᵀ pole) 옮겨서, 스티커 영역 위 최대 내적이 cos(hideDeg) 이상이면 숨김
+    const st = stickers[si], Mo = Mobj[st.piece], p = st.piece;
+    // 숨김 판정: 무한점을 object 좌표로 (Moᵀ pole) 옮겨서. 색 체크리스트에서 끈 색도 숨긴다 (색 = 원래 cell, 섞여도 따라감)
     const pr = [0, 1, 2, 3].map((b) => pole[0] * Mo[0][b] + pole[1] * Mo[1][b] + pole[2] * Mo[2][b] + pole[3] * Mo[3][b]);
-    const hid = maxDotOnRegion(st.ocons, pr) >= HIDE_COS - 1e-9 ? 1 : 0;   // 여유: 판정용 shrink (1e-6 rad) 로 무한점을 품어도 1 보다 조금 작다
-    hide[si] = hid || (colorOn && !colorOn[st.color]) ? 1 : 0;   // 색 체크리스트에서 끈 색은 숨긴다 (색 = 원래 cell, 섞여도 따라감)
-    if (hide[si]) continue;                  // 숨긴 스티커는 투영도, 조각 중심 계산도 하지 않는다 (극 근처라 좌표가 매우 큼)
-    const [m0, m1, m2, m3] = M;
-    for (let v = st.v0; v < st.v1; v++) {
-      const x0 = X0[v * 4], x1 = X0[v * 4 + 1], x2 = X0[v * 4 + 2], x3 = X0[v * 4 + 3];
-      const w3 = m3[0] * x0 + m3[1] * x1 + m3[2] * x2 + m3[3] * x3;
-      const k = 1 / (1 + w3);
-      const y0 = (m0[0] * x0 + m0[1] * x1 + m0[2] * x2 + m0[3] * x3) * k;
-      const y1 = (m1[0] * x0 + m1[1] * x1 + m1[2] * x2 + m1[3] * x3) * k;
-      const y2 = (m2[0] * x0 + m2[1] * x1 + m2[2] * x2 + m2[3] * x3) * k;
-      Y[v * 3] = y0; Y[v * 3 + 1] = y1; Y[v * 3 + 2] = y2;
-      sc[si * 4] += y0; sc[si * 4 + 1] += y1; sc[si * 4 + 2] += y2; sc[si * 4 + 3] += 1;
-    }
-    const p = st.piece;
-    pc[p * 4] += sc[si * 4]; pc[p * 4 + 1] += sc[si * 4 + 1]; pc[p * 4 + 2] += sc[si * 4 + 2]; pc[p * 4 + 3] += sc[si * 4 + 3];
-  }
-  window.__hidden = hide.reduce((x, y) => x + y, 0);   // 확인용: 숨긴 스티커 수
-  // 2) 조각 중심 쪽으로 s1, 스티커(색) 중심 쪽으로 s2 만큼 줄인다
-  const Z = ZBUF;
-  for (let si = 0; si < stickers.length; si++) {
-    const st = stickers[si], p = st.piece;
-    if (hide[si]) continue;
-    const n = pc[p * 4 + 3];
-    const cp0 = pc[p * 4] / n, cp1 = pc[p * 4 + 1] / n, cp2 = pc[p * 4 + 2] / n;
-    const ns = sc[si * 4 + 3];
-    const cs0 = cp0 + s1 * (sc[si * 4] / ns - cp0), cs1 = cp1 + s1 * (sc[si * 4 + 1] / ns - cp1), cs2 = cp2 + s1 * (sc[si * 4 + 2] / ns - cp2);
-    for (let v = st.v0; v < st.v1; v++) {
-      Z[v * 3] = cs0 + s2 * (cp0 + s1 * (Y[v * 3] - cp0) - cs0);
-      Z[v * 3 + 1] = cs1 + s2 * (cp1 + s1 * (Y[v * 3 + 1] - cp1) - cs1);
-      Z[v * 3 + 2] = cs2 + s2 * (cp2 + s1 * (Y[v * 3 + 2] - cp2) - cs2);
-    }
-  }
-  // 3) 꼭짓점 normal: 같은 면 안의 삼각형 normal을 넓이 가중으로 평균 (면끼리는 꼭짓점을 공유하지 않아 모서리는 유지)
-  const nt = TRI.length / 3;
-  VN.fill(0);
-  for (let q = 0; q < nt; q++) {
-    const a = TRI[q * 3], b = TRI[q * 3 + 1], c = TRI[q * 3 + 2];
-    if (hide[vSticker[a]]) continue;
-    const ux = Z[b * 3] - Z[a * 3], uy = Z[b * 3 + 1] - Z[a * 3 + 1], uz = Z[b * 3 + 2] - Z[a * 3 + 2];
-    const vx = Z[c * 3] - Z[a * 3], vy = Z[c * 3 + 1] - Z[a * 3 + 1], vz = Z[c * 3 + 2] - Z[a * 3 + 2];
-    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-    for (const v of [a, b, c]) { VN[v * 3] += nx; VN[v * 3 + 1] += ny; VN[v * 3 + 2] += nz; }
-  }
-  // 4) 삼각형. grip을 잡으면 도는 조각을 먼저(불투명), 나머지를 뒤에(거의 투명) 쓰고 group으로 나눈다.
-  let t = 0, nOpaque = 0;
-  // 스티커별 alpha = 잡기/hover 강조, 그리고 두 블록에 다 속하면 밝게
-  const held = !!(sel && sel.open);
-  const alpha = new Float32Array(stickers.length), bright = new Uint8Array(stickers.length);
-  for (let si = 0; si < stickers.length; si++) {
-    const p = stickers[si].piece;
-    let f = 1;
+    if ((colorOn && !colorOn[st.color]) || nearInfinity(st.src, pr)) { next[si] = 3; nHidden++; continue; }
+    // 잡기/hover 강조, 두 블록에 다 속하면 밝게
+    let al = 1, br = 0;
     if (held) {
       const inH = movingSet.has(p), inV = hoverSet ? hoverSet.has(p) : false;
-      f = inH ? 1 : inV ? HOVER_GHOST : GHOST;
-      bright[si] = inH && inV ? 1 : 0;
-    } else if (hoverSet) f = hoverSet.has(p) ? 1 : HOVER_GHOST;
-    alpha[si] = f;
+      al = inH ? 1 : inV ? HOVER_GHOST : GHOST;
+      br = inH && inV ? BRIGHT : 0;
+    } else if (hoverSet) al = hoverSet.has(p) ? 1 : HOVER_GHOST;
+    const col = cellColors[st.color];
+    paint[si * 4] = col.r + (1 - col.r) * br; paint[si * 4 + 1] = col.g + (1 - col.g) * br;
+    paint[si * 4 + 2] = col.b + (1 - col.b) * br; paint[si * 4 + 3] = al;
+    next[si] = al > 0.999 ? 0 : al >= FAINT ? 1 : 2;
   }
-  const cls = (si) => (alpha[si] > 0.999 ? 0 : alpha[si] >= FAINT ? 1 : 2);
-  let nMid = 0;
-  for (let pass = 0; pass < 3; pass++) {
-  if (pass === 1) nOpaque = t;
-  if (pass === 2) nMid = t;
-  for (let q = 0; q < nt; q++) {
-    const a = TRI[q * 3], b = TRI[q * 3 + 1], c = TRI[q * 3 + 2];
-    const si = vSticker[a], st = stickers[si];
-    if (hide[si]) continue;
-    if (cls(si) !== pass) continue;
-    const col = cellColors[st.color], al = alpha[si], br = bright[si] ? BRIGHT : 0;
-    const ax = Z[a * 3], ay = Z[a * 3 + 1], az = Z[a * 3 + 2];
-    const bx = Z[b * 3], by = Z[b * 3 + 1], bz = Z[b * 3 + 2];
-    const cx = Z[c * 3], cy = Z[c * 3 + 1], cz = Z[c * 3 + 2];
-    const ux = bx - ax, uy = by - ay, uz = bz - az, vx = cx - ax, vy = cy - ay, vz = cz - az;
-    let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-    const nl = Math.hypot(nx, ny, nz) || 1;
-    nx /= nl; ny /= nl; nz /= nl;
-    const o = t * 9, oc = t * 12, r = col.r + (1 - col.r) * br, g = col.g + (1 - col.g) * br, bl = col.b + (1 - col.b) * br;
-    positions[o] = ax; positions[o + 1] = ay; positions[o + 2] = az;
-    positions[o + 3] = bx; positions[o + 4] = by; positions[o + 5] = bz;
-    positions[o + 6] = cx; positions[o + 7] = cy; positions[o + 8] = cz;
-    for (let k = 0; k < 3; k++) {
-      const v = k === 0 ? a : k === 1 ? b : c;
-      let wx = VN[v * 3], wy = VN[v * 3 + 1], wz = VN[v * 3 + 2];
-      if (wx * nx + wy * ny + wz * nz < 0) { wx = -wx; wy = -wy; wz = -wz; }
-      const wl = Math.hypot(wx, wy, wz) || 1;
-      normals[o + k * 3] = wx / wl; normals[o + k * 3 + 1] = wy / wl; normals[o + k * 3 + 2] = wz / wl;
-      colors[oc + k * 4] = r; colors[oc + k * 4 + 1] = g; colors[oc + k * 4 + 2] = bl; colors[oc + k * 4 + 3] = al;
+  stickerTex.needsUpdate = true;
+  window.__hidden = nHidden;                     // 확인용: 숨긴 스티커 수
+  // 3) index: 그룹이 바뀐 스티커가 있을 때만. 불투명 → 반투명 → 아주 흐림 순서로 쓰고 group 으로 나눈다.
+  if (!drawn || next.some((g, i) => g !== drawn[i])) {
+    const idx = geo.index.array;
+    let t = 0;
+    geo.clearGroups();
+    for (let g = 0; g < 3; g++) {
+      const from = t;
+      stickers.forEach((st, si) => { if (next[si] === g) { idx.set(TRI.subarray(st.t0, st.t1), t); t += st.t1 - st.t0; } });
+      geo.addGroup(from, t - from, g);
     }
-    triSticker[t] = si;
-    t++;
+    geo.setDrawRange(0, t);
+    geo.index.needsUpdate = true;
+    drawn = next;
   }
-  }
-  geo.clearGroups();
-  geo.addGroup(0, nOpaque * 3, 0);
-  geo.addGroup(nOpaque * 3, (nMid - nOpaque) * 3, 1);
-  geo.addGroup(nMid * 3, (t - nMid) * 3, 2);
-  NOPAQUE = nOpaque;
-  geo.setDrawRange(0, t * 3);
-  for (const n of ['position', 'normal', 'color']) geo.attributes[n].needsUpdate = true;
-  // 범위 구는 그리는 삼각형만으로 (computeBoundingSphere 는 버퍼 전체를 봐서, 숨김이 늘면 지난번 삼각형까지 들어간다)
-  const box = new THREE.Box3(), pt = new THREE.Vector3();
-  for (let i = 0; i < t * 9; i += 3) box.expandByPoint(pt.set(positions[i], positions[i + 1], positions[i + 2]));
-  if (!geo.boundingSphere) geo.boundingSphere = new THREE.Sphere();
-  if (t) {
-    box.getCenter(geo.boundingSphere.center);
-    let r2 = 0;
-    for (let i = 0; i < t * 9; i += 3) r2 = Math.max(r2, geo.boundingSphere.center.distanceToSquared(pt.set(positions[i], positions[i + 1], positions[i + 2])));
-    geo.boundingSphere.radius = Math.sqrt(r2);
-  } else { geo.boundingSphere.center.set(0, 0, 0); geo.boundingSphere.radius = 1; }
   window.__rebuildMs = performance.now() - _t0;   // 확인용
   saveSoon();
+}
+// 그려진 그림의 반지름 (카메라를 처음 맞출 때만 쓴다): bounding box 중심에서 가장 먼 꼭짓점까지. shader 와 같은 식을 JS 로.
+function drawnRadius() {
+  const box = new THREE.Box3(), pts = [], pm = pieceTex.image.data;
+  stickers.forEach((st, si) => {
+    if (drawn[si] === 3) return;
+    const o = st.piece * 16;
+    for (let v = st.v0; v < st.v1; v++) {
+      const y = [0, 1, 2, 3].map((r) => pm[o + r * 4] * X0[v * 4] + pm[o + r * 4 + 1] * X0[v * 4 + 1] + pm[o + r * 4 + 2] * X0[v * 4 + 2] + pm[o + r * 4 + 3] * X0[v * 4 + 3]);
+      const q = new THREE.Vector3(y[0], y[1], y[2]).divideScalar(1 + y[3]);
+      box.expandByPoint(q); pts.push(q);
+    }
+  });
+  if (!pts.length) return 1;
+  const c = box.getCenter(new THREE.Vector3());
+  return Math.sqrt(pts.reduce((m, q) => Math.max(m, c.distanceToSquared(q)), 0));
 }
 
 // 반지름 r 인 구가 화면에 들어오는 카메라 거리 (세로·가로 시야 중 좁은 쪽 기준)
@@ -837,20 +845,32 @@ function buildBall() {
   geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   geo.computeVertexNormals();
   ballMesh = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+  ballMesh.userData.basis = B.map((r) => r.slice());
   ballGroup.add(ballMesh);
 }
 
 function realignDial() {
   if (!sel || !sel.open || wheel || tween || preview) return;
   sel.basis = alignedBasis();
-  buildDial();
+  buildDial(true);
 }
-function buildDial() {
+// 기저만 B₀ → B 로 바뀌면 (시점 이동) 공의 점 k·Bx/(1 + m̂·x) 는 3D 회전 B B₀ᵀ 만큼 돌 뿐이라 메시를 다시 만들지 않는다.
+// 방향이 뒤집히면 (cap 이 무한점을 품기 시작하거나 벗어날 때 det = −1) 새로 만든다.
+function turnBall() {
+  const B = sel.basis, B0 = ballMesh && ballMesh.userData.basis;
+  if (!B0) return false;
+  const M = B.map((r) => B0.map((q) => dot4(r, q)));
+  const R = new THREE.Matrix4().set(...M[0], 0, ...M[1], 0, ...M[2], 0, 0, 0, 0, 1);
+  if (R.determinant() < 0) return false;
+  ballMesh.quaternion.setFromRotationMatrix(R);
+  return true;
+}
+function buildDial(sameBlock = false) {
   $('dialbox').hidden = !(sel && sel.open);   // 다이얼은 grip 을 잡았을 때만 (본체 오른쪽 아래)
   axisGroup.clear(); axes = [];
   ballGroup.quaternion.identity();
   shown = { ax: null, deg: 0 };
-  buildBall();
+  if (!sameBlock || !turnBall()) buildBall();
   if (sel && sel.open) buildAxes();
   renderDial();
 }
@@ -1297,12 +1317,12 @@ $('reset').onclick = async () => {
 let camTween = 0, booted = false, camDist0 = null;
 function fitCamera(keep = false) {
   if (camDist0 === null) {
-    camR0 = geo.boundingSphere ? geo.boundingSphere.radius : 3;
+    camR0 = drawnRadius();
     camDist0 = fitDist(camR0, camera.aspect);
   }
   const dist = camDist0;
   cancelAnimationFrame(camTween);
-  if (!geo.boundingSphere || reduceMotion || !booted) {
+  if (reduceMotion || !booted) {
     if (!keep) { camera.position.set(0, 0, dist); controls.target.set(0, 0, 0); }
     else camera.position.copy(controls.target).addScaledVector(camera.position.clone().sub(controls.target).normalize(), dist);
     return;
@@ -1403,6 +1423,7 @@ function makeFaces(coarse = false) {
     // 판정이 아주 조금 보수적 (더 숨김) 이 되는 정도인데, 넣으면 조건 수가 늘어 maxDotOnRegion 이 3~8배 느려져
     // 회전 미리보기 프레임이 몇 장 안 나왔다 (프레임마다 숨김 판정을 다시 함).
     st.ocons = offsetCons(st.cons.filter((c) => !c[6]), ep, ec);
+    st.cap = st.near = null;
     if (coarse) st.level = COARSE;
     else if (st.level === undefined || st.level === COARSE) st.level = 1;
   }
