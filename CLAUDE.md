@@ -207,6 +207,10 @@ Claude chat에서 진행한 논의와 구현을 이어받는 노트.
     - 관찰: 섞을수록 열린 grip 이 줄어든다 (20수 뒤 7~9개).
   - 초기화 확인 창 (사용자 결정, `confirmLoss`, `<dialog id="confirm">`): Scramble 둘과 Reset puzzle 은 되돌릴 수 없어서 먼저 묻는다.
     돌린 수가 있거나 타이머가 가는 중이고 아직 안 맞췄을 때만. 맞춘 뒤나 scramble 직후 (첫 회전 전) 에는 묻지 않는다. 기본 포커스 = Keep going, Esc = 취소 (잡은 grip 은 유지). 타이머는 창이 떠 있는 동안에도 간다.
+  - 좁은 화면 안내 (사용자 결정, `askSmallScreen`): 휴대폰 (터치 + 화면 짧은 변 < 600px) 은 Pyodide 를 받기 전에 전체 화면 `#gate` ("Continue anyway").
+    가로로 돌리라고는 하지 않는다 (높이 약 400px 이라 다이얼이 거의 다 차지함). 폭 860px 이하 (세로로 쌓이는 배치) 에서는 위쪽 띠 `#narrow`:
+    세로로 든 터치 기기는 "Turn your device sideways", 나머지는 "Make the window wider" (media query 만, 넓어지면 저절로 사라짐).
+    Continue/Dismiss 를 누르면 localStorage `fc16-small-screen-ok` 로 기억한다.
   - 왼쪽 위 표시 (사용자 결정): "N of 16 grips open" 은 뺐다 (막힌 grip 버튼이 같은 정보). scramble 전에는 회전 수만 크게 (+ Solved),
     scramble 뒤에는 큰 글씨 = 타이머, 작은 글씨 = 회전 수. 타이머: ready (0:00.0 흐림) → 첫 회전 (`applyTurn`) 에서 시작 → 맞추면 멈춤 (황동색, "N turns, solved").
     Undo 해도 시간은 계속, Reset puzzle 은 끔. 저장/불러오기에 포함 (로딩하는 동안과 꺼진 동안은 세지 않음).

@@ -1545,7 +1545,32 @@ async function boot() {
   if (timer.phase === 'running') timer.t0 = performance.now() - timer.elapsed;   // 로딩하는 동안은 세지 않는다
   booted = true;
 }
-boot().catch((e) => {
+// 좁은 화면 안내 (사용자 결정). 휴대폰 (터치, 화면의 짧은 변 < 600px) 은 Pyodide 를 받기 전에 전체 화면으로 묻는다.
+// 태블릿 세로와 좁은 창의 띠는 index.html 의 media query. 둘 다 한 번 닫으면 그 브라우저에서는 다시 안 뜬다.
+const SMALL_OK = 'fc16-small-screen-ok';
+function askSmallScreen() {
+  let ok = false;
+  try { ok = !!localStorage.getItem(SMALL_OK); } catch (e) { /* 저장을 못 쓰면 매번 묻는다 */ }
+  const accept = () => {
+    $('narrow').hidden = true;
+    try { localStorage.setItem(SMALL_OK, '1'); } catch (e) { /* 위와 같음 */ }
+  };
+  if (ok) { $('narrow').hidden = true; return Promise.resolve(); }
+  $('narrow-ok').onclick = accept;
+  if (!(navigator.maxTouchPoints > 0 && Math.min(screen.width, screen.height) < 600)) return Promise.resolve();
+  $('gate').hidden = false;
+  $('app').inert = $('narrow').inert = true;
+  $('gate-go').focus();
+  return new Promise((done) => {
+    $('gate-go').onclick = () => {
+      accept();
+      $('gate').hidden = true;
+      $('app').inert = $('narrow').inert = false;
+      done();
+    };
+  });
+}
+askSmallScreen().then(boot).catch((e) => {
   $('loading').hidden = false;
   $('loading').textContent = `The puzzle didn’t load: ${e.message}. Reload the page to try again.`;
   console.error(e);
