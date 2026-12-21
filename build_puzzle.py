@@ -18,7 +18,7 @@
     fast      FastSphere 데이터 (grip, 스티커 안의 점, facet pole/side/넓이)
     symmetry  grip 별 모양 보존 stop: grip 배치를 보존하는 rotation 중 그 grip 을 고정하고 solved 에서 rigid stop 인 것
     blocking  solved 에서 모양을 보존하지 않는 stop 이 있는가
-    render    스티커별 조각, 색, 경계 조건 (화면은 이것으로 면을 만든다), 경계 초평면 (exact, solved 판정용)
+    render    gap = 틈의 한계 (gap_limit), 스티커별 조각, 색, 경계 조건 (화면은 이것으로 면을 만든다), 경계 초평면 (exact, solved 판정용)
 
 색: 스티커 = 조각 ∩ (색 영역). 점 x 의 색 = (m·x)/c 가 가장 큰 grip = 다면체 {m·x <= c} 의 facet 을 S^3 로 radial projection 한 것.
 깊이가 모두 같으면 가장 가까운 grip normal 의 Voronoi 와 같다. 경계는 원점을 지나는 초평면 (q_u - q_g)·x = 0, q = m/c.
@@ -209,6 +209,52 @@ def split_colors(p, walls, r2=1):
 
 
 # ---------------------------------------------------------------------------
+# 틈의 한계
+# ---------------------------------------------------------------------------
+
+def _sticker_gap(cons):
+    """스티커 하나가 사라지는 조각 틈 [도] (색 틈은 그 절반). 조건 v·x <= |v| cos β 를 ε 만큼 옮기면 |v| cos(β + ε) 이고,
+    ε 이 커질수록 영역이 줄기만 하므로 비지 않는 가장 큰 ε 을 bisection 으로 찾는다.
+    화면용 값이라 float 를 가까운 분수로 바꿔 조각 모델 (Piece.split, has_sticker) 을 그대로 쓴다."""
+    def frac(t):
+        return Fraction(round(t * 10**8), 10**8)
+    N = []
+    for v, e, color in cons:
+        l = math.hypot(*v)
+        N.append(([frac(t / l) for t in v], math.acos(max(-1.0, min(1.0, e / l))), 0.5 if color else 1.0))
+
+    def fits(eps):
+        q = Piece(4, [(axis(4, i, s), 1) for i in range(4) for s in (1, -1)])
+        for v, beta, w in N:
+            if beta + w * eps >= math.pi:
+                return False
+            c = frac(math.cos(beta + w * eps))
+            s = Piece.side(q, v, c)
+            if s > 0:
+                return False
+            if s == 0:
+                q = q.split(v, c)[0]
+        return has_sticker(q)
+    lo, hi = 0.0, math.pi / 2
+    while hi - lo > 1e-4:
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if fits(mid) else (lo, mid)
+    return math.degrees(lo)
+
+
+def gap_limit(stickers):
+    """조각 틈 g 와 색 틈 g/2 를 같이 줄 때 첫 스티커가 사라지는 g [도]. 화면의 틈 슬라이더 범위 (web/app.js 의 setGapRange) 가 이 값에 비례한다.
+    회전으로 겹치는 스티커는 경계 법선의 Gram 이 같으므로 한 번만 계산한다."""
+    kinds = {}
+    for st in stickers:
+        cons = [(c[:4], c[4], c[5]) for c in st["cons"] if not c[6]]
+        key = tuple(sorted((c, round(e / math.hypot(*v), 5), tuple(sorted(round(dot(v, w) / math.hypot(*v) / math.hypot(*w), 5) + 0.0 for w, _, _ in cons)))
+                           for v, e, c in cons))
+        kinds.setdefault(key, cons)
+    return min(map(_sticker_gap, kinds.values())), len(kinds)
+
+
+# ---------------------------------------------------------------------------
 # symmetry
 # ---------------------------------------------------------------------------
 
@@ -316,6 +362,8 @@ def build(spec, name="puzzle", log=lambda s: None):
                              "cons": [[float(t) for t in v] + [float(e) / r, int(e == 0), x] for v, e, x in cons],
                              "look": [plane(v, e) for v, e, x in cons if not x]})
     step(f"stickers {len(stickers)}")
+    gap, kinds = gap_limit(stickers)
+    step(f"gap limit {gap:.2f} deg ({kinds} kinds of stickers)")
 
     rots = rotations(grips)
     step(f"rotations {len(rots)}")
@@ -338,7 +386,7 @@ def build(spec, name="puzzle", log=lambda s: None):
         step("colors")
     return {"title": spec.get("title", name), "depth": str(spec.get("d", spec.get("c"))) if "d2" not in spec else f"√({spec['d2']})",
             "fast": F.to_data(), "symmetry": {"mats": mats, "plain": plain}, "blocking": blocking,
-            "render": {"stickers": stickers, "planes": planes, "pieces": len(P.pieces),
+            "render": {"stickers": stickers, "planes": planes, "pieces": len(P.pieces), "gap": round(gap, 3),
                        "grips": [{"m": [float(t) for t in m], "c": float(c) / r, "name": s, "color": h}
                                  for (m, c), s, h in zip(grips, names, colors)]}}
 

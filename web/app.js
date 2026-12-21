@@ -1348,7 +1348,7 @@ const fmtDeg = (x) => (x < 9.95 ? x.toFixed(1) : Math.round(x).toString()) + '°
 $('centers').addEventListener('change', () => { updateMarks(); hoverMark(null); saveSoon(); });
 function showSliderValues() {
   $('v3').value = fmtDeg(hideDeg);
-  $('v1').value = (+$('s1').value).toFixed(1) + '°';
+  $('v1').value = (+$('s1').value).toFixed(+$('s1').step < 0.1 ? 2 : 1) + '°';
   $('v2').value = String(+(+$('s2').value).toFixed(2)) + '°';
 }
 hideDeg = hideOf(+$('s3').value); HIDE_COS = Math.cos(hideDeg * Math.PI / 180);
@@ -1388,6 +1388,16 @@ function fitPageToPuzzle() {
       : 'Scramble starts from the solved puzzle and makes 200 random turns.';
   $('scr-help').textContent = what;
 }
+/** 틈 슬라이더의 범위와 처음 값. 퍼즐 파일의 gap = 조각 틈과 색 틈 (그 절반) 을 같이 줄 때 첫 스티커가 사라지는 조각 틈 (build_puzzle.py 의 gap_limit).
+ *  끝 = gap 의 4/7, 처음 값 = 끝의 절반, 색 틈의 끝 = 조각 틈의 절반. 16-cell (gap 5.26°) 에서 사용자가 정한 3° / 1.5° / 1.5° 가 나오는 비율이다. */
+function setGapRange() {
+  const want = G.gap * 4 / 7, step = 10 ** Math.floor(Math.log10(want / 15) + 1e-9), n = Math.max(2, Math.round(want / step));
+  const set = (id, max, st, value) => { const el = $(id); el.step = st; el.max = +max.toFixed(6); el.value = +value.toFixed(6); };
+  set('s1', n * step, step, Math.round(n / 2) * step);
+  set('s2', n * step / 2, step / 2, 0);
+  showSliderValues();
+}
+
 /** 처음 숨김 각도: 기본 10° 로 뒤 cell 의 스티커가 반 이상 숨으면 (16-cell d = 1/2: 20개 중 14개) 그대로,
  *  아니면 맞춘 상태에서 모두 숨는 가장 작은 각도. 잘게 잘린 퍼즐에서는 10° 로 뒤 cell 의 일부만 숨어서 남은 조각이 그림 전체를 덮는다 (16-cell d = √3/6). */
 function firstHide() {
@@ -1436,10 +1446,11 @@ async function boot() {
     await py.loadPackage(['sympy', 'gmpy2']);     // gmpy2 가 있으면 sympy 의 유리수 계산이 빨라진다
     $('loading').textContent = 'Loading the puzzle';
   }
-  G = { stickers: data.render.stickers, grips: data.render.grips, pieces: data.render.pieces, title: data.title,
+  G = { stickers: data.render.stickers, grips: data.render.grips, pieces: data.render.pieces, gap: data.render.gap, title: data.title,
     blocking: data.blocking, plain: data.symmetry.plain.some((t) => t.length) };
   V4 = frontView(G.grips[0].m);
   fitPageToPuzzle();
+  setGapRange();
   try { await document.fonts.load('600 13px "IBM Plex Sans"', '+−'); } catch (e) { /* 글꼴이 없으면 기본 글꼴로 */ }
   buildMarks();
 

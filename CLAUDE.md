@@ -101,6 +101,9 @@ Claude chat에서 진행한 논의와 구현을 이어받는 노트.
   - 색 영역: 점 x 의 색 = (m·x)/c 가 최대인 grip (다면체 {m·x <= c} 의 radial projection, 깊이가 같으면 Voronoi, 벽은 늘 rational).
   - symmetry: 배치를 보존하는 rotation (`rotations`) 중 grip 을 고정하고 solved 의 `available_turns` 에도 있는 것 = 모양 보존 stop (scramble 용).
     solved 의 stop 이 모두 여기 들면 `blocking` = false (doctrinaire): scramble 버튼은 하나만, 모양 보존 회전만 한다.
+  - 틈의 한계 (`gap_limit`, 사용자 결정: 만들 때 늘 계산해서 파일에 저장): 조각 틈 g 와 색 틈 g/2 를 같이 줄 때 첫 스티커가 사라지는 g. 스티커 종류 (경계 법선의 Gram) 마다
+    조건을 옮긴 영역이 비는지 bisection, 1초 이내. 16-cell 5.26°, 24-cell 4.26°, rectified 5-cell dual 11.12°. 화면 (`setGapRange`) 의 끝 = 4/7 배, 처음 값 = 그 절반
+    (16-cell 에서 전에 정한 3°/1.5° 가 나오는 비율): 3°/1.5°, 2.4°/1.2°, 6.4°/3.2°. 색 틈의 끝은 조각 틈의 절반, 처음 값 0.
   - 확인: 16-cell 은 이전 데이터와 같음 (넓이 데이터 전체, 스티커 320개의 조건, 모양 보존 회전, 무작위 120 상태의 solved, 화면의 꼭짓점·삼각형·숨긴 수, 이전 저장 상태 불러오기).
     24-cell d = 1/2: 조각 648, 스티커 1344, rotation 576, grip 마다 stop 23개 모두 모양 보존. 넓이 판정 vs exact 76 상태 불일치 0. 만들기 15초, 728KB.
     그 밖에 만들고 섞고 되돌려 solved 까지 확인 (파일은 안 남김): rectified tesseract 의 dual c = 5/4 (32 grip, jumbling), 깊이가 서로 다른 tesseract, 법선 길이 √2 인 24-cell.
@@ -192,7 +195,7 @@ Claude chat에서 진행한 논의와 구현을 이어받는 노트.
     meshBad 0. (삼각형 예산은 JS 로 그리던 때 정한 값이라 이제 늘릴 여유가 있다, 안 해 봄.) 캐시 상태에 따라 (실제 수 vs 어림) 같은 시점에서도 단계가 조금 다를 수 있다.
     normal은 같은 면 안에서 꼭짓점별 평균 (면 사이 모서리는 유지). 로딩 때 면마다 메시 넓이와 Python 넓이를 비교해 5% 넘게 다르면 `window.__meshBad`에 넣는다 (현재 0).
     틈 = S³ 위 측지 offset, 화면에서 계산 (`web/facet.js` = facet_region 의 JS 판 + offsetCons + stickerFaces). 데이터의 스티커마다 `cons`
-    (스티커 다면체의 실제 facet 조건 [w0..w3, e, 색경계?]; 군더더기 조건은 offset 뒤에도 군더더기라 뺌). 슬라이더 Gap between pieces 0~3°
+    (스티커 다면체의 실제 facet 조건 [w0..w3, e, 색경계?]; 군더더기 조건은 offset 뒤에도 군더더기라 뺌). 슬라이더 (범위는 퍼즐마다, 여기 수는 16-cell) Gap between pieces 0~3°
     (기본 1.5), Gap between colors 0~1.5° (기본 0, 사용자 지정), 경계 한쪽당. 바꾸면 면 → 메시 → 버퍼를 다시 만든다 (`regap`). 끄는 동안 (input)은
     거칠게 (경계 샘플 π/8, 모서리 상한 0.45, 약 140ms, 넓이 확인 생략), 놓으면 (change) 정밀하게 (π/20, 0.16, 250~380ms, 그중 면 계산 66ms). JS 판 대조 (node, 틈 0/0, 1.5/0.5, 3/1의 스티커 960개): 면 수 3648 모두 같음, 넓이 차 최대 2e-15.
     극 S 를 고를 때 동점이면 float 순서로 다른 조건이 뽑혀 chart loop 좌표가 달라지는 면이 있다 (같은 영역). meshBad 0 (네 가지 틈).
