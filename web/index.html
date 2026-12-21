@@ -42,13 +42,14 @@
   #solvedmark { color: var(--brass-soft); }
   #hint { position: absolute; left: 20px; bottom: 16px; }
   /* 색 체크리스트 (본체 오른쪽 위): 채운 칸 = 보임, 테두리만 = 숨김 */
-  #colors { position: absolute; right: 16px; top: 16px; display: grid; grid-template-columns: repeat(4, 22px); gap: 5px; }
+  #colors { position: absolute; right: 16px; top: 16px; display: grid; grid-template-columns: repeat(var(--cols, 4), 22px); gap: 5px; }
   #colors .chip { width: 22px; height: 22px; padding: 0; border-radius: 5px; border: 2px solid var(--c); background: var(--c);
     cursor: pointer; }
   #colors .chip[aria-pressed="false"] { background: transparent; opacity: 0.7; }
   #colors .chip:focus-visible, #colors .all:focus-visible { outline: 2px solid var(--brass-soft); outline-offset: 2px; }
-  #colors .all { grid-column: span 2; height: 22px; padding: 0; border-radius: 5px; border: 1px solid #5d6780; background: transparent;
+  #colors .all { grid-column: span var(--half, 2); height: 22px; padding: 0; border-radius: 5px; border: 1px solid #5d6780; background: transparent;
     color: #c9cfdb; font: 500 12px/1 var(--font); cursor: pointer; }
+  #colors .chip + .all { grid-column: 1 / span var(--half, 2); }   /* 색 수가 칸 수로 안 나누어떨어져도 새 줄에서 */
   #colors .all:disabled { opacity: 0.35; cursor: default; }
   /* 도움말: ? 에 올리거나 포커스하면 설명이 뜬다 */
   .help { position: relative; display: inline-block; vertical-align: 1px; margin-left: 4px; }
@@ -101,8 +102,8 @@
   #dial svg { position: absolute; inset: 0; pointer-events: none; }
 
   /* grip 스위치판 */
-  #grips { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
-  #grips button { font: 500 13px/1 var(--font); letter-spacing: 0.12em; padding: 9px 0 8px; border-radius: 6px;
+  #grips { display: grid; grid-template-columns: repeat(var(--cols, 4), 1fr); gap: 6px; }
+  #grips button { font: 500 13px/1 var(--font); letter-spacing: var(--grip-track, 0.12em); padding: 9px 0 8px; border-radius: 6px;
     border: 1px solid var(--rule); background: #f6f8fa; color: var(--ink); cursor: pointer; }
   #grips button:hover:not(:disabled) { border-color: var(--brass); }
   #grips button[aria-pressed="true"] { background: var(--ink); color: #f3e6c8; border-color: var(--ink); }
@@ -112,11 +113,11 @@
 
   /* 뒤에 둘 색 */
   .field-label { font-size: 13px; margin: 0 0 6px; }
-  #backs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 12px; }
-  #backs button { font: 500 13px/1 var(--font); letter-spacing: 0.12em; padding: 9px 0 8px; border-radius: 6px;
+  #origins { display: grid; grid-template-columns: repeat(var(--cols, 4), 1fr); gap: 6px; margin-bottom: 12px; }
+  #origins button { font: 500 13px/1 var(--font); letter-spacing: var(--grip-track, 0.12em); padding: 9px 0 8px; border-radius: 6px;
     border: 1px solid var(--rule); background: #f6f8fa; color: var(--ink); cursor: pointer; }
-  #backs button:hover { border-color: var(--brass); }
-  #backs button[aria-pressed="true"] { background: var(--ink); color: #f3e6c8; border-color: var(--ink); }
+  #origins button:hover { border-color: var(--brass); }
+  #origins button[aria-pressed="true"] { background: var(--ink); color: #f3e6c8; border-color: var(--ink); }
   /* 버튼, 설정 */
   .actions { display: flex; gap: 8px; flex-wrap: wrap; }
   .actions button { font: 500 13px var(--font); padding: 7px 12px; border-radius: 6px; border: 1px solid var(--rule);
@@ -129,6 +130,16 @@
   .check { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; }
   .check input { width: 15px; height: 15px; margin: 0; accent-color: var(--brass); }
   .actions.stack { display: grid; gap: 6px; }
+  .actions button[hidden] { display: none; }
+  /* 퍼즐 고르기: Puzzle 제목 줄 오른쪽 (도움말은 줄 전체 폭으로 펼친다) */
+  .headrow { position: relative; display: flex; justify-content: space-between; align-items: center; margin: 0 0 10px; }
+  .depthlink { margin: -4px 0 10px; font-size: 13px; } .depthlink a { color: #7a5c1e; }
+  .headrow h2 { position: static; margin: 0; }
+  #pick { max-width: 230px; padding: 5px 7px; font: 500 13px var(--font); color: var(--ink);
+    background: #f6f8fa; border: 1px solid var(--rule); border-radius: 6px; cursor: pointer; }
+  #pick[hidden] { display: none; }
+  #pick:hover { border-color: var(--brass); }
+  #pick:focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
   .actions.stack > button { padding: 8px 6px; }
   /* scramble 진행 막대: 누른 버튼 아래쪽에 얇게 (--p = 0..1) */
   .actions button { position: relative; overflow: hidden; }
@@ -208,7 +219,9 @@
 
   <aside>
     <section aria-labelledby="h-puzzle">
-      <h2 id="h-puzzle">Puzzle <span class="help"><button type="button" class="q" aria-label="Help" aria-describedby="t-puzzle">?</button><span role="tooltip" id="t-puzzle" class="tip">Both scrambles start from the solved puzzle. Scramble makes 200 turns that keep the shape, then 20 random turns that may block some grips; Scramble without blocking makes only the first part. The timer starts with your first turn and stops when the puzzle is solved. Turns of the same grip in a row count as one, and Undo takes a turn back.</span></span></h2>
+      <div class="headrow"><h2 id="h-puzzle">Puzzle <span class="help"><button type="button" class="q" aria-label="Help" aria-describedby="t-puzzle">?</button><span role="tooltip" id="t-puzzle" class="tip"><span id="scr-help">Both scrambles start from the solved puzzle. Scramble makes 200 turns that keep the shape, then 20 random turns that may block some grips; Scramble without blocking makes only the first part.</span> The timer starts with your first turn and stops when the puzzle is solved. Turns of the same grip in a row count as one, and Undo takes a turn back.</span></span></h2>
+        <select id="pick" aria-label="Choose a puzzle" hidden></select></div>
+      <p class="depthlink"><a id="todepth" href="depth.html">Compare cut depths</a></p>
       <div class="actions stack">
         <button id="scr-jumble">Scramble</button>
         <button id="scr-plain">Scramble without blocking</button>
@@ -227,9 +240,9 @@
 
 
     <section aria-labelledby="h-view">
-      <h2 id="h-view">View <span class="help"><button type="button" class="q" aria-label="Help" aria-describedby="t-view">?</button><span role="tooltip" id="t-view" class="tip">Cell at the back puts that cell at the point at infinity. Stickers that come within the hide angle of the point at infinity are hidden, since they would stretch off the screen. Gaps are angles on the sphere, measured on each side of a cut. Grip centers are marked with a dot, or with a ring when the grip is blocked; they look faint behind pieces.</span></span></h2>
-      <div class="field-label" id="backlabel">Cell at the back</div>
-      <div id="backs" role="group" aria-labelledby="backlabel"></div>
+      <h2 id="h-view">View <span class="help"><button type="button" class="q" aria-label="Help" aria-describedby="t-view">?</button><span role="tooltip" id="t-view" class="tip">Cell at the origin puts that cell in the middle of the view. The point opposite it goes to infinity, and stickers that come within the hide angle of that point are hidden, since they would stretch off the screen. Gaps are angles on the sphere, measured on each side of a cut. Grip centers are marked with a dot, or with a ring when the grip is blocked; they look faint behind pieces.</span></span></h2>
+      <div class="field-label" id="originlabel">Cell at the origin</div>
+      <div id="origins" role="group" aria-labelledby="originlabel"></div>
       <label class="field">Hide near infinity<input id="s3" type="range" min="0" max="1000" step="1" value="397"><output for="s3" id="v3"></output></label>
       <label class="field">Gap between pieces<input id="s1" type="range" min="0" max="3" step="0.1" value="1.5"><output for="s1" id="v1"></output></label>
       <label class="field">Gap between colors<input id="s2" type="range" min="0" max="1.5" step="0.05" value="0"><output for="s2" id="v2"></output></label>

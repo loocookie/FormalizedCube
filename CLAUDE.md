@@ -90,9 +90,38 @@ Claude chat에서 진행한 논의와 구현을 이어받는 노트.
 - `sim_poly.py` — 이전 polytope 시뮬레이터 API (참고용, 화면은 더 이상 안 씀). `Sim(num, den)`: `init_json`, `state_json`(조각별 orient + patches), `select`, `apply`, `undo`, `reset`.
   이때의 화면: 겉면만 (스티커 + 회전으로 드러난 내부 면) 4D perspective projection. 조각을 덩어리로 그리면 w 깊이가 다른 조각끼리 겹친다.
   스티커만 그리면 막는 stop 뒤에 구멍처럼 보인다: 단면 P∩H가 T_d 대칭뿐이라 막는 stop (O \ A₄ = 반사 × 중심 반전)이 단면을 뒤집고 H 위의 내부 면이 드러난다.
-- `sim.py` — 시뮬레이터용 Python API (구 모델). `python sim.py build [num den]`이 `web/sphere_<num>_<den>.json`을 만든다
-  (FastSphere 데이터 + 스티커별 경계 면, d=1/3에서 2.6MB 6초, d=1/2(현재)에서 1.1MB 1.8초). 스티커 = 조각 ∩ orthant (orthant = 16-cell cell의 radial projection = 색).
-  브라우저는 `Sim.from_json`으로 불러오기만 한다 (불러오기 0.24초, select 0.15초, apply 0.02초, CPython 기준).
+- `build_puzzle.py` — 퍼즐 정의 `puzzles/<id>.json` (법선 + 깊이) → 시뮬레이터용 퍼즐 파일 `web/puzzles/<id>.json` + 목록 `web/puzzles/index.json`.
+  `python build_puzzle.py 16-cell 24-cell`. 새 퍼즐 = 정의 파일을 쓰고 이것만 돌리면 화면의 퍼즐 고르기에 나온다. 4D 만. 좌표에 √k 나 field 를 쓸 수 있다 (`field.py`).
+  - 원칙 (사용자 확인): 퍼즐마다 다른 것은 모두 퍼즐 파일에 있고, `sim.py`와 `web/app.js`는 파일만 읽는다. 웹에서 바로 만들기는 하지 않는다 (만드는 데 오래 걸림).
+  - 정의: `normals`, `d` (cap 각반지름의 cos), `d2` (= d², "1/12" → d = √3/6), `c` (m·x >= c) 중 하나 필수. 값 하나 또는 grip 별 목록. `colors`, `names`, `title` 선택.
+    이름이 없으면 1~n, 색이 없으면 `auto_colors` (exp_colors 의 거리로 서로 먼 n 색, 같은 조각에 나오는 색끼리 멀게, 첫 grip 은 흰색).
+    특수한 좌표 목록은 만들어 두지 않고 모두 입력받는다 (사용자 결정).
+  - 무리수 깊이: c_i = d_i|m_i| 가 무리수면 구를 키운다 (반지름² r2 = 1/c_0², 법선끼리 c 의 비는 rational 이어야 함). `FastSphere.r2`, 넓이와 화면 데이터는 단위 구 기준.
+    확인: 16-cell √3/6 (560), √7/14 (720), 24-cell √2/4 (2304), 법선 길이가 다른 16-cell d2 = 1/4 (216) 에서 넓이 판정 vs exact 566 상태 불일치 0. 기존 두 파일은 완전히 같음.
+  - 색 영역: 점 x 의 색 = (m·x)/c 가 최대인 grip (다면체 {m·x <= c} 의 radial projection, 깊이가 같으면 Voronoi, 벽은 늘 rational).
+  - symmetry: 배치를 보존하는 rotation (`rotations`) 중 grip 을 고정하고 solved 의 `available_turns` 에도 있는 것 = 모양 보존 stop (scramble 용).
+    solved 의 stop 이 모두 여기 들면 `blocking` = false (doctrinaire): scramble 버튼은 하나만, 모양 보존 회전만 한다.
+  - 확인: 16-cell 은 이전 데이터와 같음 (넓이 데이터 전체, 스티커 320개의 조건, 모양 보존 회전, 무작위 120 상태의 solved, 화면의 꼭짓점·삼각형·숨긴 수, 이전 저장 상태 불러오기).
+    24-cell d = 1/2: 조각 648, 스티커 1344, rotation 576, grip 마다 stop 23개 모두 모양 보존. 넓이 판정 vs exact 76 상태 불일치 0. 만들기 15초, 728KB.
+    그 밖에 만들고 섞고 되돌려 solved 까지 확인 (파일은 안 남김): rectified tesseract 의 dual c = 5/4 (32 grip, jumbling), 깊이가 서로 다른 tesseract, 법선 길이 √2 인 24-cell.
+- `field.py` — number field 의 exact 수 (좌표가 rational 이 아닐 때만). 연산은 sympy 의 ANP (사용자 제안: 이미 있는 것을 쓰기), 직접 만든 것은 부호와 입출력뿐.
+  - sympy 의 `<`, `>` 는 실수의 순서가 아니다 (3 − √5 > 0 이 False). 근의 근삿값으로 부호를 정하고, 상쇄되면 정밀도를 올린다. rational 인 결과는 늘 Fraction 으로 바꿔서 `Num` 은 0 이 아니고, 그래서 반드시 끝난다.
+  - 원칙 (사용자): 특수한 수는 만드는 쪽에서 입력하고 시뮬레이터는 파일만 읽는다. 정의에 "√5", "(1+√5)/2" 처럼 적으면 field 는 알아서 만들어진다 (√2 와 √5 를 같이 써도 됨, 4차).
+    √ 로 못 쓰는 수는 `field: [{name, poly, near}]` (minimal polynomial 과 어느 실근인지) 로 입력한다. 연산을 코드로 받지는 않는다 (브라우저에서 퍼즐 파일의 코드를 실행하게 되므로).
+  - 퍼즐 파일의 `fast.field = {mod, near}`, 수 = 계수들의 문자열 ("4/3 2"). 이것이 있는 퍼즐만 브라우저가 sympy, gmpy2 를 받는다.
+  - 확인: Q(√5), Q(√2, √5), Q(2cos 40°) 에서 무작위 연산 9000개씩을 80자리 값과 비교 (값, 부호, 대소, ==, hash, 되읽기), 틀린 것 0.
+- `web/depth.html` — 깊이 고르기 (`?puzzle=<id>`, 시뮬레이터 Puzzle 패널의 "Compare cut depths"). 축 (퍼즐 고르기 또는 직접 입력, √ 식 가능) → sweet spot 목록과 크기 곡선, 슬라이더로 면 하나의 모양을 바로 본다.
+  4D 만. 법선 옆 다섯째 수 = 면까지의 거리 (안 적으면 모두 같음): 깊이가 이 비를 따르고 (d_i = d·k_i, 표시하는 d 는 첫 grip), 색 = (m̂·x)/k 가 최대인 grip. 계산은 float (후보 탐색). "Copy definition" = `build_puzzle.py` 가 읽는 정의 (d2 는 exact 분수, 법선의 √ 는 적은 그대로).
+  - `web/depth-core.js` (DOM 없음, node 에서도 돎): critical d (법선 4개 이하의 Gram, 대칭 대표만), 면 하나의 스티커 (Voronoi cell 을 cut 으로 split), 조각 수, 가장 작은 조각의 inradius
+    (조건을 ρ 만큼 옮긴 영역이 비지 않는 가장 큰 ρ, bisection). `web/depth-worker.js` = 곡선과 sweet spot (critical d 는 그 값과 ±2e-4, 구간마다 표본 + golden section). 면 하나의 스티커가 260개를 넘는 깊이부터는 안 본다.
+  - sweet spot = 크기 곡선의 봉우리. 고립된 것 (0차원 flat, 그 값에서만 좋음) 은 세로선을 같이 그린다. 끌 때 critical d 6px 안이면 거기에 붙는다 (화살표 키는 안 붙음).
+  - `puzzles/axes.json` = 퍼즐로 만들지 않은 축의 목록 (이 페이지에만 나옴). rectified 5-cell: 5-cell 꼭짓점 v 의 −v 5개 (팔면체, 거리 2, O1~O5) 와 v 5개 (사면체, 거리 3, T1~T5).
+    사용자가 원한 것은 카탈란인 dual (`rectified-5-cell-dual`: 법선 v_i + v_j 10개, 이름 = ij, 면이 모두 같은 triangular bipyramid). 위의 것은 면이 두 종류인 uniform 쪽이다.
+    깊이를 모두 같게 하면 bitruncated 5-cell 이 된다. d 별 조각 수를 S³ 표본 150만 점으로 센 것과 대조: 8개 중 7개 같고, 0.4 는 160 vs 157 (최소 크기 0.51° 라 표본이 놓친 것으로 봄).
+    좌표에 √5 가 필요해서 (5-cell 은 Q⁴ 에 못 넣는다: 꼭짓점 4개의 Gram det = 5³·scale⁴ 이 제곱수가 아님) `field.py` 가 필요하다.
+  - 대조: 위의 exact 조각 수 (16-cell 8개, 24-cell 4개, rectified tesseract 의 dual 2개) 와 critical d 7개, 최소 inradius 모두 일치. 축 120개 (120-cell) 는 약 11초, 슬라이더 한 번에 약 30ms (24-cell).
+- `web/mesh.js` — 스티커 면의 메시 (`faceMesh`, `faceNormals`). app.js 와 depth.js 가 같이 쓴다.
+- `sim.py` — 시뮬레이터용 Python API (구 모델). 브라우저는 `Sim.from_json`으로 불러오기만 한다. 특정 퍼즐에 대한 것은 없다.
 - `web/index.html`, `web/app.js` — 시뮬레이터 화면 (three.js + Pyodide, CDN). `../cube.py`, `../sim.py`를 fetch해서 Pyodide에 넣는다.
   - 디자인 "관측 기구": 무대 #1d2436, 패널 차트 종이 #e9edf1, 먹 #1e2a3f, 황동 #a88236, 글꼴 IBM Plex Sans 하나. 화면 문구는 영어. 페이지 제목은 "Face turning 16-cell" (사용자 결정). 버튼과 도움말에서는 jumbling 대신 blocking / block some grips 라고 쓴다 (사용자 결정, 코드 이름은 그대로).
     다이얼 = 잡은 grip의 블록을 그린 공 + 금색 점 (축 끝점). pole 점/고리, 0~180° 눈금, Stops 표는 패널이 난잡해서 뺐다.
@@ -122,12 +151,14 @@ Claude chat에서 진행한 논의와 구현을 이어받는 노트.
     막는 stop 여부는 휠의 금색 테두리로만 보인다. 막힌 grip은 스티커를 눌러도 잡지 않는다. 계산 중 안내 줄 ("Finding stops …")도 뺐다: 계산 중에는 마우스 커서만 progress 로 바뀐다.
   - 본체 = S^3의 stereographic projection. view 좌표 w = +1 (처음엔 cell ++++ 중심)이 원점, 극 w = −1.
     극이 든 색(극에 가장 가까운 grip normal의 orthant)에 지금 들어가 있는 스티커만 숨긴다 (조각 단위로 숨기면 이웃 색까지 빠져 구멍이 남).
-    View 패널의 "Cell at the back" 버튼 16개 (cell 이름 ++++ 등, 색 견본에서 바꿈: 숨김 기준은 색이 아니라 위치라서, 섞이면 색 견본이 틀린 정보가 된다).
-    그 cell 자리에 있는 스티커는 색과 상관없이 숨긴다 (사용자 확인). 누르면 V4[3] = −m̂ (극이 그 cell 중심)으로, 나머지 행은 지금 시점에서 Gram-Schmidt해서
+    View 패널의 "Cell at the origin" 버튼 = grip 마다 하나 (사용자 결정: 전의 "Cell at the back" 보다 직관적. 화면 가운데에 둘 cell 을 고르고, 무한점은 그 반대쪽 −m̂) (cell 이름 ++++ 등, 색 견본에서 바꿈: 숨김 기준은 색이 아니라 위치라서, 섞이면 색 견본이 틀린 정보가 된다).
+    무한점 쪽에 있는 스티커는 색과 상관없이 숨긴다 (사용자 확인). 누르면 V4[3] = m̂ (그 cell 중심이 원점)으로, 나머지 행은 지금 시점에서 Gram-Schmidt해서
     옮긴다: 극 방향 a → b 를 span(a, b) 평면 회전으로 (정반대면 화면 세로 행 쪽 평면으로 넘김, 전에는 행 보간이 0을 지나 순간 이동), 남은 차이는 마지막 축을 고정하는 3D 회전이라 quaternion slerp, 380~600ms (각도에 비례), ease-in-out. 카메라는 건드리지 않는다.
-    카메라 거리는 처음 한 번만 그림 전체에 맞추고 (`camDist0`), 그 뒤로는 자동으로 바꾸지 않는다 (사용자 결정: 시점 바꾸기, 숨김 각도 등). 예외: 창 크기가 바뀌면 (`resize`) 화면 비율에 맞는 처음 거리의 비 (`fitDist`, 세로·가로 시야 중 좁은 쪽)만큼 카메라 거리와 camDist0을 곱한다 (휠 확대 정도는 유지). Reset view만 카메라를 정면 + 처음 거리로 (420ms slerp). 지금 극에 가장 가까운 cell이 눌린 견본으로 표시된다 (Shift 드래그 뒤에도 갱신).
+    카메라 거리는 처음 한 번만 그림 전체에 맞추고 (`camDist0`), 그 뒤로는 자동으로 바꾸지 않는다 (사용자 결정: 시점 바꾸기, 숨김 각도 등). 예외: 창 크기가 바뀌면 (`resize`) 화면 비율에 맞는 처음 거리의 비 (`fitDist`, 세로·가로 시야 중 좁은 쪽)만큼 카메라 거리와 camDist0을 곱한다 (휠 확대 정도는 유지). Reset view만 카메라를 정면 + 처음 거리로 (420ms slerp). 지금 원점에 가장 가까운 cell이 눌린 견본으로 표시된다 (Shift 드래그 뒤에도 갱신).
     숨김 (사용자 확정): 스티커의 어느 부분이라도 무한점에서 n° 안이면 숨김 (투영하면 무한대로 뻗음) + 색 체크리스트에서 끈 색. 반투명 흐리기는 없앴다 (사용자 결정).
     n = View 패널 슬라이더 "Hide near infinity" 0~180° (기본 10°, 사용자 요청으로 끝까지: 크게 하면 바깥 조각이 빠지면서 안쪽이 보인다).
+    저장된 상태가 없을 때의 처음 값 (`firstHide`): 10° 로 뒤 cell 의 스티커가 반 이상 숨으면 10° (16-cell), 아니면 뒤 cell 이 모두 숨는 각도 (24-cell 32°, 16-cell √3/6 49°).
+    잘게 잘린 퍼즐은 10° 로는 남은 뒤 cell 조각이 그림을 다 덮었다.
     눈금은 log 비슷하게 (사용자 요청): 슬라이더 u ∈ [0, 1] (값 0~1000) → θ = 2°(91^u − 1) (`hideOf`). 0°, 180°에 닿고 가운데가 약 17°, 10° ↔ u = ln 6 / ln 91.
     슬라이더 셋 모두 오른쪽에 값 표시 (`<output>`, `showSliderValues`, 10° 미만은 소수 한 자리).
     측정 (맞춘 상태, 뒤 cell ----, 틈 1.5): 0° → 0개, 2.9° → 6, 10° → 14, 17° → 14, 45° → 54, 180° → 320. 판정은 메시 꼭짓점이 아니라 그려지는 영역 전체 (틈 준 조건 `ocons`):
@@ -165,7 +196,7 @@ Claude chat에서 진행한 논의와 구현을 이어받는 노트.
     (기본 1.5), Gap between colors 0~1.5° (기본 0, 사용자 지정), 경계 한쪽당. 바꾸면 면 → 메시 → 버퍼를 다시 만든다 (`regap`). 끄는 동안 (input)은
     거칠게 (경계 샘플 π/8, 모서리 상한 0.45, 약 140ms, 넓이 확인 생략), 놓으면 (change) 정밀하게 (π/20, 0.16, 250~380ms, 그중 면 계산 66ms). JS 판 대조 (node, 틈 0/0, 1.5/0.5, 3/1의 스티커 960개): 면 수 3648 모두 같음, 넓이 차 최대 2e-15.
     극 S 를 고를 때 동점이면 float 순서로 다른 조건이 뽑혀 chart loop 좌표가 달라지는 면이 있다 (같은 영역). meshBad 0 (네 가지 틈).
-    cons 에는 실제 facet 에 더해 스티커 영역에 모서리/꼭짓점으로만 닿는 grip cut 과 orthant 벽도 들어 있다 (7번째 값 = 1, `sim._sticker_cons`, 닿음은 exact:
+    cons 에는 실제 facet 에 더해 스티커 영역에 모서리/꼭짓점으로만 닿는 grip cut 과 orthant 벽도 들어 있다 (7번째 값 = 1, `build_puzzle.sticker_cons`, 닿음은 exact:
     q ∩ H 가 q 의 face 이고 그 face 에서 min |x|² <= 1 <= max |x|²). 시작 상자 면은 뺀다 (구에 한 점으로만 닿고 이웃 없음).
     이유 (사용자 발견): 색 틈 > 조각 틈이면 색 벽에 모서리로만 닿는 스티커가 조각 틈만큼만 물러나 삐죽 나왔다 ("군더더기 조건은 offset 뒤에도 군더더기"는
     틈이 하나일 때만 맞다). 이런 조건은 자기 틈이 facet 틈의 최솟값 이하이면 군더더기라 (남은 점은 스티커 밖까지 그 최솟값 이상 떨어져 있음) `activeCons` 가 뺀다
@@ -178,7 +209,10 @@ Claude chat에서 진행한 논의와 구현을 이어받는 노트.
     (바깥까지 거리 = 최솟값)이라 조건마다 따로 옮기면 정확하다. e = 0 (orthant 벽)은 색 틈, 나머지는 조각 틈. 회전과 commute 하므로 한 번만 계산.
     offset 뒤에는 접촉이 generic 해져서 `true_facets` 대신 모든 조건을 후보로 쓴다. 1.5°/0.5°: 스티커 320개 모두 남음, 면 수 1216 그대로,
     겉넓이 61~79%, meshBad 0, build 7.8초.
-  - 파일: `../cube.py`, `../sphere.py`, `../sphere_fast.py`, `../sim.py`, `sphere_1_2.json`을 fetch한다 (`DATA_FILE`). 다른 d의 데이터는 `sim.py build`로 다시 만든다 (저장소에는 d = 1/2만).
+  - 파일: `../cube.py`, `../sphere.py`, `../sphere_fast.py`, `../sim.py`, `puzzles/<id>.json`을 fetch한다 (`DATA_FILE`, `?puzzle=<id>`, 기본 16-cell).
+  - 퍼즐 고르기 = Puzzle 제목 줄 오른쪽의 목록 (바꾸면 `?puzzle=` 로 다시 불러옴, 상태는 퍼즐마다 저장). grip 이 많으면 버튼과 색 견본을 6칸, 8칸으로 (`fitPageToPuzzle`).
+    처음 시점 (`frontView`) = 첫 grip 이 화면 가운데.
+    로컬에서 고친 뒤에는 브라우저가 이전 `app.js` 를 캐시에서 쓸 수 있다 (강제 새로 고침).
   로컬 실행: 프로젝트 루트에서 `python -m http.server 8765` 후 http://localhost:8765/web/ (`.claude/launch.json`의 `puzzle-web`).
   - 조작 (축 + 각도 휠, 자유 드래그는 폐기 — 가능한 회전이 직관적으로 안 보였음): grip 버튼이나 grip 중심 점으로 grip 선택.
     stop R_k를 m^⊥ (다이얼 3D, R3 = B R Bᵀ)에서 축 a + 각 θ로 나누고 같은 축끼리 묶는다 (축 방향은 첫 nonzero 성분이 양수가 되게, 각도를 맞춰 뒤집음).
@@ -209,13 +243,13 @@ Claude chat에서 진행한 논의와 구현을 이어받는 노트.
     올리면 0.1초 뒤 미리보기 (grip 버튼과 같음) + 손가락 커서, 누르면 잡고 잡은 점을 다시 누르면 놓는다. 4px 넘게 끌면 시점 회전.
     막힌 grip 은 못 누르고, 미리보기는 다른 grip 을 잡은 동안만. "Show grip centers" 를 끄면 같이 꺼진다.
   - Shift+드래그: 4D 시점 회전 (view 좌표 x-w, y-w 평면).
-  - 상태 저장 (사용자 요청, localStorage key `fc16-state-v1:<DATA_FILE>`): 퍼즐 = undo history (`Sim.save_json`/`load_json`, R 은 Fraction 문자열,
+  - 상태 저장 (사용자 요청, localStorage key `fc16-state-v1:<퍼즐 id>`, 16-cell 만 이전 이름 `sphere_1_2.json`): 퍼즐 = undo history (`Sim.save_json`/`load_json`, R 은 Fraction 문자열,
     불러올 때 회전 행렬인지 exact 확인 뒤 처음부터 다시 돌림, 10수에 0.16초), 시점 = V4, 카메라 (방향, 중심, 처음 거리에 대한 비), 슬라이더 셋, 색 체크리스트.
     저장 = 바뀐 뒤 0.4초 (rebuild, setState, OrbitControls end) + pagehide/숨김. 불러오기 실패면 버리고 처음 상태. Undo 묶음도 그대로 돌아온다.
     확인: 막는 stop 6수 (9/16 열림) 뒤 다시 불러와 같음, Undo 동작, 카메라 방향/거리 같음.
   - Scramble (Puzzle 패널 버튼 둘, 사용자 결정): 둘 다 reset 후 시작, 애니메이션 없이 마지막 상태만 그린다. 누른 버튼 아래 진행 막대 (`--p`), 다시 누르면 멈춤.
     scramble 묶음은 `Sim.history[0]` (`Sim.scr`) 이고 Undo 로 되돌리지 않는다. 패널 순서: Scramble (한 줄) → Scramble without blocking (한 줄) → Undo | Reset puzzle.
-    - 모양 보존 회전 200수 (`scramble_plain`, 50수씩 호출): grip m 을 고정하는 부호 붙은 짝수 순열 D P D (D = diag(sign m), A₄ 의 11개).
+    - 모양 보존 회전 200수 (`scramble_plain`, 50수씩 호출): 퍼즐 파일의 `symmetry`. 16-cell 에서는 부호 붙은 짝수 순열 D P D (D = diag(sign m), A₄ 의 11개).
       배열 전체의 symmetry 라 stop 계산이 필요 없다. 확인: 16 grip 모두에서 이 11개 = solved의 available_turns 중 모양을 보존하는 것 (exact R 집합 일치).
     - Scramble = 그 뒤 아무 stop 20수 (`scramble_any`: 열린 grip (직전 grip 제외) 하나의 available_turns 중 무작위, 막는 stop 만 고르지 않음, 사용자 결정).
       시간: CPython 0.14초 + 1.3초, 브라우저 4.7초. without blocking 은 0.8초.
@@ -249,13 +283,17 @@ Claude chat에서 진행한 논의와 구현을 이어받는 노트.
     두께 0인 영역이라 엉뚱한 호와 음수 넓이가 나왔다 (렌더링의 떠 있는 sheet와 울퉁불퉁함의 원인). H 안에서 같은 원이 되는 조건은 하나만 남긴다.
   - `FastSphere`: 조각별 orient (exact)와 facet (처음 pole p0 = v/d, side, 넓이). grip 열림 = pole이 grip pole과 같은 facet 넓이 합 = 8πρ².
     조각이 grip 쪽인지는 스티커 안의 점 `sticker_anchor`로 (float). `available_turns`는 cube와 같은 짝짓기 (조건: q·p = q·q_u, |p| = |q_u|), 검사만 넓이.
+    검사는 초평면 단위 (`_turn_checker`): 안 움직이는 facet 의 grip 별 넓이 합과, 움직이는 facet 을 같은 초평면끼리 합친 넓이를 한 번만 계산하고
+    후보마다 초평면 몇십 개만 grip 과 비교한다 (조각 수와 무관). Gram 일치는 exact 내적 표로 먼저 거르고, 검사를 통과한 후보만 exact R 을 만든다.
+    이전 코드와 같은 상태 109개에서 결과 (R, 열린 grip, aligned, 순서) 가 완전히 같음. 평균 시간 (동시에 여러 개 돌림): 16-cell d = 1/2 0.18 → 0.05초,
+    24-cell d = 0.35 (조각 2304) 1.55 → 0.21초, rectified tesseract 의 dual d = 0.433 (3616) 약 33 → 1.4초 (최대 2.9초).
     `from_puzzle`, `to_data`/`from_data` (JSON).
 - `exp_sphere_fast.py` — 넓이 판정 vs exact 판정 대조 (무작위로 돌리며 열린 grip과 stop 전체 비교).
-  결과: d = 3/5, 1/3 각각 9개 상태, 대조 27건, 불일치 0. stop 계산 grip당 약 0.15초 (exact는 0.3~0.7초).
+  결과: d = 3/5, 1/3 각각 9개 상태, 대조 27건, 불일치 0.
 - `exp_solved.py` — `Sim.solved` 검증.
   - 구 16-cell d = 1/2 에는 고정된 조각이 없다 (모든 조각이 grip 2~4개에 들어감, 사용자 지적). grip 은 공간에 고정이지만 cell 의 "목표 색"은 정해져 있지 않다.
   - solved = 회전 G 하나가 있어서 지금 겉모습 = G · (처음 겉모습). 같은 겉모습의 1색 조각끼리 바뀐 것도 solved (전의 `FastSphere.is_solved` 는 orient 가 전부 identity 여야 했다).
-    G = 4색 조각 하나의 orient (색 조합 24개가 모두 다르고, 겉모습을 보존하는 16-cell rotation 이 identity 뿐). 비교는 Fraction 으로 exact, 한 번에 약 5ms.
+    G 의 후보: 겉모습이 드문 조각 하나 (ref) 를 골라, ref 와 겉모습이 회전 H 로 겹치는 조각 j 마다 G = O_j H (`_iso`, 16-cell 은 2색 조각이라 3개. 4색 조각은 경계 normal 이 rank 3 이라 안 씀). 비교는 Fraction 으로 exact, 한 번에 약 5ms.
   - 확인: 전체 회전 192개 모두 solved, 같은 겉모습 조각 교환 50개 solved, 한 조각만 다른 반례 297개와 solved 에서 한 수 184개는 not solved.
   - 도달 가능성 (모양 보존 회전만, randomized Schreier-Sims): 전체 회전 192개 중 96개는 도달함이 확실. 나머지 96개는 같은 겉모습 조각 둘을 바꾸는 것까지 허용해도 안 나옴 (위수가 무작위 하한이라 불가능의 증명은 아님). 막는 stop 을 거치는 경우는 확인 안 함.
 - `classify.py` — 법선만으로 doctrinaire / bandaged / jumbling 판정 (구 모델, 차원 무관, exact, 수는 Q(√k)). `python classify.py [이름 일부]`, `list`. 직접 넣기: `classify(N)` (법선 길이가 모두 같고 깊이 d 공통).
@@ -275,7 +313,7 @@ Claude chat에서 진행한 논의와 구현을 이어받는 노트.
     비교 (비슷한 짝을 반대편에 둔 표준 배치, 색 하나만 다른 twin / 비슷한 두 색을 가진 조각): 3×3×3 WCA 20/20, 0 · 3⁴ 72/72, 0 · 메가밍크스 0/50, 0 · FTO 0/18, 0 · 16-cell (정반대) 0/56, 0.
     cube 계열은 corner가 모든 반대 짝에서 하나씩 가져서 twin을 피할 수 없고, cross-polytope (FTO, 16-cell) 과 메가밍크스는 모든 색을 바꾼 twin (중심 반전) 만 남는다.
   - 결과 (가장 비슷한 두 색 / 같은 조각 색 최소): 이전 0.029 / 0.029, 후보 1 (채도 제한 없음) 0.089 / 0.093, 후보 2 (chroma <= 0.17) 0.075 / 0.079, 후보 3 (<= 0.13) 0.052 / 0.065.
-    **후보 2로 결정** (사용자). 흰색이 ++++ 에 오도록 마지막 부호를 뒤집는 대칭을 적용 (부호 거리 관계 그대로) → `app.js` `PALETTE`.
+    **후보 2로 결정** (사용자). 흰색이 ++++ 에 오도록 마지막 부호를 뒤집는 대칭을 적용 (부호 거리 관계 그대로) → `puzzles/16-cell.json` 의 colors.
 - `exp_bfs16.py` — 16-cell shape state BFS. 조각 기하 집합을 key로 묶고 (움직임은 기하에만 의존), state마다 열린 grip 수와 grip별 움직임 수를 센다. 인자 `[max_depth] [depth 분자] [depth 분모]`.
 - `exp_turns.py` — `available_turns` 검증: Helicopter Cube, 16-cell (solved와 90° 막는 stop 한 번 뒤). 인자 `[depth 분자] [depth 분모]` (기본 1/3).
 
@@ -337,10 +375,16 @@ Claude chat에서 진행한 논의와 구현을 이어받는 노트.
   | 1/2 | 216 | 12 | 0.32° / 5.26° / 0.33° | 5.26° |
   | √3/6 | 560 | 8 | 0.13° / 1.66° / 0.13° | 1.66° |
   | √7/14 | 720 | 8 | 0.11° / 4.17° / 0.11° | 3.85° |
-  **d = 1/2로 결정** (조각 크기 우선; 막히는 grip 수는 취향 문제로 봄. 막는 stop 뒤 cos 1/2 grip 4개만 막힘). 시뮬레이터 데이터 `web/sphere_1_2.json`
-  (조각 216, 스티커 320, 1.1MB, 1.8초). 넓이 판정 vs exact: d = 1/2, 3/5, 1/3 각 27건 불일치 0. 브라우저에서 90° 막는 stop 뒤 12/16 열림 확인.
+  **d = 1/2로 결정** (조각 크기 우선; 막히는 grip 수는 취향 문제로 봄. 막는 stop 뒤 cos 1/2 grip 4개만 막힘). 시뮬레이터 데이터 `web/puzzles/16-cell.json`
+  (조각 216, 스티커 320, 218KB). 넓이 판정 vs exact: d = 1/2, 3/5, 1/3 각 27건 불일치 0. 브라우저에서 90° 막는 stop 뒤 12/16 열림 확인.
   비교: d = 1/3 (이전 시뮬레이터)은 592개, 최소 inradius 2.08°. 1/2에서는 120° 떨어진 grip의 cap이 서로 접한다 (차원 2 flat도 같이 있음, 접점에 cusp).
   속도: 퍼즐 생성 0.2~0.4초, grip 하나의 stop 계산 0.2~0.6초 (solved). 막는 stop 뒤에는 grip당 1~3초 (검증 포함 시간이라 실제는 더 짧음).
+
+- **rectified 5-cell dual, d = √6/6** (사용자 결정, `puzzles/rectified-5-cell-dual.json`, 좌표 Q(√5)): 조각 75, 스티커 180, 최소 inradius 11.9° (정확히 이 값에서만 좋음).
+  solved 에서 grip 마다 stop 59개, 그중 5개만 모양 보존 (나머지는 grip 6개나 8개만 열림). cos −3/4 (138.59°) 처럼 무한 위수인 것이 있어 jumbling 이다.
+  섞으면 열린 grip 이 3~4개로 준다. 열려 있지만 stop 이 없는 grip 도 나온다 (다이얼에 점이 없음).
+  확인: 넓이 판정 vs exact 164 상태 (열린 grip), 36번 (stop 집합 전체) 불일치 0. 200 + 20수 섞고 거꾸로 돌려 solved, 저장/불러오기/Undo 같음. Scramble 은 브라우저에서 6~8초.
+  후보 검사를 float cross product 로 먼저 하게 바꿔서 이 퍼즐의 stop 계산이 약 2배 빨라졌다 (이전 코드와 16-cell 514, 24-cell 257, 이 퍼즐 99번 비교, 다름 0).
 
 ## 알려진 한계 / 할 일
 - `jumble_candidates.py`의 d filter는 돌리기 전 영역 S 기준이다. shape-shifting이 있으면 돌린 후 영역 R(S)가 중요하다
@@ -354,4 +398,4 @@ Claude chat에서 진행한 논의와 구현을 이어받는 노트.
 - 서버 없음: 정적 페이지 + Pyodide(브라우저 안 Python, numpy 포함). `main`에 push하면 다시 배포된다.
 
 ## 실행 환경
-- 외부 패키지: sympy (param.py), numpy와 scipy (jumble_candidates.py). cube.py는 표준 라이브러리만으로 돌고, numpy가 있으면 `available_turns`가 빨라진다.
+- 외부 패키지: sympy (param.py, field.py), numpy와 scipy (jumble_candidates.py). cube.py는 표준 라이브러리만으로 돌고, numpy가 있으면 `available_turns`가 빨라진다.

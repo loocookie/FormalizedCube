@@ -110,7 +110,7 @@ def pick_palette(rgb, lab, n=16, seed=0, iters=4):
 # ---------------------------------------------------------------------------
 
 def piece_sets():
-    D = json.load(open("web/sphere_1_2.json"))
+    D = json.load(open("web/puzzles/16-cell.json"))
     names = [g["name"] for g in D["render"]["grips"]]
     sets = {}
     for s in D["render"]["stickers"]:

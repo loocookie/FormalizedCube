@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Choose a depth</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root { --night: #1d2436; --night-2: #262f45; --paper: #e9edf1; --paper-2: #dde3e9; --ink: #1e2a3f; --graphite: #5c6577;
+    --brass: #a88236; --brass-soft: #c9a75e; --signal: #b4443a; --rule: #c3cbd5;
+    --font: "IBM Plex Sans", system-ui, "Segoe UI", sans-serif; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; height: 100%; }
+  body { font: 14px/1.5 var(--font); color: var(--ink); background: var(--night); font-variant-numeric: tabular-nums; }
+  #app { display: grid; grid-template-columns: minmax(0, 1fr) 372px; height: 100%; }
+  main { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-width: 0; min-height: 0; }
+  #stage { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
+  #stage > canvas { position: absolute; inset: 0; display: block; }
+  #readout { position: absolute; left: 20px; top: 16px; z-index: 1; color: #e8ebf2; pointer-events: none;
+    padding: 4px 8px; margin: -4px -8px; border-radius: 6px; background: rgba(29, 36, 54, 0.72); }
+  #readout .big { font-size: 24px; font-weight: 500; line-height: 1.25; }
+  #readout .small { font-size: 13px; color: #9aa3b5; }
+  #legend { position: absolute; right: 16px; top: 16px; z-index: 1; display: grid; justify-items: stretch; gap: 5px; color: #c9cfdb; font-size: 12.5px;
+    padding: 4px; margin: -4px; border-radius: 6px; background: rgba(29, 36, 54, 0.72); }
+  #legend button { display: flex; align-items: center; gap: 8px; padding: 4px 9px 4px 5px; border: 1px solid transparent; border-radius: 5px;
+    background: transparent; color: inherit; font: inherit; cursor: pointer; text-align: left; }
+  #legend button:hover { border-color: #5d6780; }
+  #legend i { width: 16px; height: 16px; border-radius: 4px; border: 2px solid var(--c); background: var(--c); }
+  #legend button[aria-pressed="false"] { color: #7d879c; }
+  #legend button[aria-pressed="false"] i { background: transparent; }
+  /* 깊이 줄: 크기 곡선 바로 아래에 같은 눈금의 슬라이더 */
+  #depthbar { padding: 12px 24px 16px; background: var(--night-2); color: #c9cfdb; }
+  #depthbar .cap { display: flex; justify-content: space-between; gap: 12px; font-size: 12.5px; color: #9aa3b5; }
+  #plot { display: block; width: 100%; height: 132px; cursor: ew-resize; touch-action: none; user-select: none; -webkit-user-select: none; }
+  #plot .grid { stroke: #3a455f; stroke-width: 1; }
+  #plot .curve { fill: none; stroke: #8fa0c2; stroke-width: 1.6; }
+  #plot .stem { stroke: var(--brass-soft); stroke-width: 1; opacity: 0.55; }
+  #plot .crit { stroke: #55617e; stroke-width: 1; }
+  #plot .spot { fill: var(--brass-soft); }
+  #plot .now { stroke: #fff; stroke-width: 1.5; }
+  #plot text { font: 11px var(--font); fill: #9aa3b5; }
+  #d { display: block; width: calc(100% - 28px); margin: 2px 0 0 28px; accent-color: var(--brass-soft); }
+  aside { background: var(--paper); overflow-y: auto; padding: 22px 22px 28px; border-left: 1px solid #0f1422; }
+  section + section { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--rule); }
+  h1 { font-size: 18px; font-weight: 600; margin: 0 0 14px; line-height: 1.3; }
+  h2 { font-size: 15px; font-weight: 600; margin: 0 0 8px; }
+  p { margin: 0 0 8px; } .note { font-size: 12.5px; color: var(--graphite); }
+  .error { font-size: 13px; color: var(--signal); margin: 6px 0 0; }
+  label { font-size: 13px; }
+  select, textarea, input[type="text"] { font: 13px/1.45 var(--font); color: var(--ink); background: #f6f8fa; border: 1px solid var(--rule); border-radius: 6px; padding: 7px 9px; }
+  select, textarea { width: 100%; }
+  textarea { height: 104px; margin-top: 6px; resize: vertical; display: block; }
+  button.act { font: 500 13px var(--font); padding: 7px 12px; border-radius: 6px; border: 1px solid var(--rule); background: #f6f8fa; color: var(--ink); cursor: pointer; }
+  button.act:hover, select:hover { border-color: var(--brass); }
+  button.act:disabled { opacity: .45; cursor: default; }
+  .row { display: flex; gap: 8px; align-items: center; justify-content: space-between; margin-top: 8px; }
+  .field { display: grid; grid-template-columns: 1fr 150px 40px; align-items: center; gap: 8px; margin: 6px 0; }
+  .field input { accent-color: var(--brass); width: 100%; } .field output { text-align: right; color: var(--graphite); font-size: 12.5px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { text-align: right; font-weight: 500; color: var(--graphite); padding: 0 6px 4px; } th:first-child { text-align: left; }
+  td { text-align: right; padding: 0; border-top: 1px solid var(--rule); }
+  td:first-child { text-align: left; }
+  td > button { width: 100%; padding: 6px; border: 0; background: transparent; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+  td + td { padding: 6px; }
+  tr.on td { background: var(--ink); color: #f3e6c8; } tbody tr:not(.on):hover td { background: var(--paper-2); }
+  tbody tr { cursor: pointer; } tr .approx { color: var(--graphite); margin-left: 6px; } tr.on .approx { color: #c9cfdb; }
+  :focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
+  a { color: #7a5c1e; }
+  @media (max-width: 860px) { #app { grid-template-columns: 1fr; height: auto; } main { height: 74vh; } aside { border-left: 0; } }
+</style>
+</head>
+<body>
+<div id="app">
+  <main>
+    <div id="stage" aria-label="One face of the puzzle">
+      <div id="readout"><div class="big" id="r-d"></div><div class="small" id="r-k"></div><div class="small" id="r-info"></div><div class="small" id="r-all"></div></div>
+      <div id="legend" role="group" aria-label="Pieces to show"></div>
+    </div>
+    <div id="depthbar">
+      <div class="cap"><label for="d">Depth</label><span id="progress" role="status"></span></div>
+      <svg id="plot" aria-hidden="true"></svg>
+      <input id="d" type="range" min="0.2" max="0.99" step="0.0001" value="0.5">
+    </div>
+  </main>
+  <aside>
+    <h1>Choose a depth</h1>
+    <section aria-labelledby="h-axes">
+      <h2 id="h-axes">Axes</h2>
+      <select id="pick" aria-label="Axes of a puzzle"></select>
+      <textarea id="axes" spellcheck="false" aria-label="Normals, one per line" aria-describedby="axes-note"></textarea>
+      <p class="note" id="axes-note" style="margin-top:6px">One normal per line, four numbers. 1/2, √5 and (1+√5)/2 also work. If some faces of the shape are farther from the center than others, add that distance as a fifth number.</p>
+      <p class="error" id="axes-error" role="alert" hidden></p>
+      <div class="row" style="margin-top:0"><button class="act" id="use">Use these axes</button>
+        <label id="facewrap" hidden>Face <select id="face" style="width:auto"></select></label></div>
+    </section>
+    <section aria-labelledby="h-spots">
+      <h2 id="h-spots">Sweet spots</h2>
+      <p class="note">Depths where the smallest piece is larger than at nearby depths. Its size is the radius of the largest ball that fits inside.</p>
+      <table><thead><tr><th scope="col">Depth</th><th scope="col">Pieces</th><th scope="col">Smallest</th></tr></thead><tbody id="spots"></tbody></table>
+    </section>
+    <section aria-labelledby="h-view">
+      <h2 id="h-view">View</h2>
+      <label class="field">Pull pieces apart<input id="spread" type="range" min="0" max="100" value="30"><output id="v-spread"></output></label>
+    </section>
+    <section aria-labelledby="h-make">
+      <h2 id="h-make">Make this puzzle</h2>
+      <p class="note" id="make-note"></p>
+      <div class="row"><button class="act" id="copy">Copy definition</button><a href="./">Open the simulator</a></div>
+    </section>
+  </aside>
+</div>
+<script type="importmap">
+{ "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/" } }
+</script>
+<script type="module" src="depth.js"></script>
+</body>
+</html>

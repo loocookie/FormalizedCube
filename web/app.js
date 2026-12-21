@@ -1,16 +1,20 @@
-// Face turning 16-cell (구 모델) — 화면 쪽 (float만 다룬다).
+// 4D facet-turning 퍼즐 시뮬레이터 (구 모델) — 화면 쪽 (float만 다룬다). 퍼즐마다 다른 것은 모두 퍼즐 파일에서 읽는다.
 // 퍼즐 = S^3를 grip 초평면으로 자른 것. 열림/멈춤 판정과 회전 적용은 Python(sim.py, sphere_fast.py)이 한다.
 // 화면 = S^3의 stereographic projection. 어떤 회전 뒤에도 겉면이 S^3 그대로라 겹침이 생기지 않는다.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { stickerFaces, offsetCons, activeCons, maxDotOnRegion } from './facet.js';
+import { faceMesh, faceNormals } from './mesh.js';
 
 const $ = (id) => document.getElementById(id);
 const frac = (s) => { const [a, b] = String(s).split('/'); return b ? +a / +b : +a; };   // Python Fraction 문자열
 const nextFrame = () => new Promise((r) => setTimeout(r, 30));   // Python이 막기 전에 화면을 한 번 그리게
 const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-const signName = (name) => name.split('').map((c) => (c === '+' ? '+' : '−')).join('');
-const DATA_FILE = 'sphere_1_2.json';   // 틈은 화면에서 S³ 위 offset 으로 만든다 (facet.js, 스티커별 경계 조건 cons)
+const signName = (name) => (/^[+-]+$/.test(name) ? name.replace(/-/g, '−') : name);   // 부호 이름의 - 는 + 와 폭이 같은 − 로
+// 퍼즐 고르기: ?puzzle=<id> (build_puzzle.py 가 만든 puzzles/<id>.json). 틈은 화면에서 S³ 위 offset 으로 만든다 (facet.js, 스티커별 cons)
+const DEFAULT_PUZZLE = '16-cell';
+const PUZZLE = ((id) => (/^[\w-]+$/.test(id || '') && id !== 'index' ? id : DEFAULT_PUZZLE))(new URLSearchParams(location.search).get('puzzle'));
+const DATA_FILE = `puzzles/${PUZZLE}.json`;
 
 // ---------------------------------------------------------------------------
 // 4D 보조
@@ -37,14 +41,21 @@ function det4(M) {
   return d;
 }
 
-// 처음 시점: cell ++++ 의 중심 (1,1,1,1)/2 을 view w = +1 로. stereographic의 극(w = -1)은 cell −−−− 쪽이고 그 cap은 숨긴다.
-function frontView() {
-  const s2 = Math.SQRT2, s6 = Math.sqrt(6), s12 = Math.sqrt(12);
-  const V = [[1 / s2, -1 / s2, 0, 0], [1 / s6, 1 / s6, -2 / s6, 0], [1 / s12, 1 / s12, 1 / s12, -3 / s12], [0.5, 0.5, 0.5, 0.5]];
+// 처음 시점: 첫 grip 의 중심을 view w = +1 로 (화면 가운데). stereographic 의 극 (w = -1) 은 그 반대쪽이다.
+// 나머지 행은 -e4, -e3, -e2, -e1 을 차례로 Gram-Schmidt 한 것 (화면 z, y, x).
+function frontView(m) {
+  const l0 = Math.hypot(...m), rows = [m.map((t) => t / l0)];
+  for (let a = 3; a >= 0 && rows.length < 4; a--) {
+    let v = [0, 1, 2, 3].map((k) => (k === a ? -1 : 0));
+    for (const b of rows) { const d = dot4(v, b); v = v.map((t, i) => t - d * b[i]); }
+    const l = Math.hypot(...v);
+    if (l > 1e-6) rows.push(v.map((t) => t / l));
+  }
+  const V = [rows[3], rows[2], rows[1], rows[0]];
   if (det4(V) < 0) V[0] = V[0].map((t) => -t);
   return V;
 }
-let V4 = frontView();   // object -> view
+let V4 = ident4();   // object -> view (퍼즐을 불러온 뒤 frontView 로)
 
 function planeRot(i, j, a) {
   const R = ident4();
@@ -81,132 +92,21 @@ const LM = [0.32, 0.16, 0.08, 0.04], LV_PCT = 0.8, TRI_BUDGET = 145000;   // 균
 const STEP = LM.map((l) => Math.PI / 20 * l / 0.16);
 const COARSE = -1, LM_COARSE = 0.45, STEP_COARSE = Math.PI / 8;
 const lmOf = (lv) => (lv === COARSE ? LM_COARSE : LM[lv]), stepOf = (lv) => (lv === COARSE ? STEP_COARSE : STEP[lv]);
-let LMAX = 0.16;       // faceMesh 가 쓰는 지금 단계의 상한
-
-function icoUnit(level) {
-  const t = (1 + Math.sqrt(5)) / 2;
-  let V = [[-1, t, 0], [1, t, 0], [-1, -t, 0], [1, -t, 0], [0, -1, t], [0, 1, t], [0, -1, -t], [0, 1, -t],
-    [t, 0, -1], [t, 0, 1], [-t, 0, -1], [-t, 0, 1]].map((v) => { const l = Math.hypot(...v); return v.map((x) => x / l); });
-  let F = [[0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11], [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8],
-    [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9], [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1]];
-  for (let l = 0; l < level; l++) {
-    const memo = new Map(), F2 = [];
-    const mid = (a, b) => {
-      const k = a < b ? a + ',' + b : b + ',' + a;
-      if (!memo.has(k)) {
-        const m = V[a].map((x, i) => x + V[b][i]); const n = Math.hypot(...m);
-        V.push(m.map((x) => x / n)); memo.set(k, V.length - 1);
-      }
-      return memo.get(k);
-    };
-    for (const [a, b, c] of F) { const ab = mid(a, b), bc = mid(b, c), ca = mid(c, a); F2.push([a, ab, ca], [b, bc, ab], [c, ca, bc], [ab, bc, ca]); }
-    F = F2;
-  }
-  return { V, F };
-}
-
-function faceMesh(f, out) {
-  const lift = (x, y) => {
-    const r2 = x * x + y * y, k = 1 / (r2 + 1);
-    return [0, 1, 2, 3].map((a) => f.o[a] + (2 * x * f.U1[a] + 2 * y * f.U2[a] + (r2 - 1) * f.N0[a]) * k);
-  };
-  if (f.full) {
-    const { V, F } = icoUnit(3);
-    const base = out.pts.length;
-    for (const [x, y, z] of V) out.pts.push([0, 1, 2, 3].map((a) => f.o[a] + x * f.U1[a] + y * f.U2[a] + z * f.N0[a]));
-    for (const [a, b, c] of F) out.tris.push([base + a, base + b, base + c]);
-    return;
-  }
-  const area = (L) => { let s = 0; for (let i = 0; i < L.length; i++) { const p = L[i], q = L[(i + 1) % L.length]; s += p[0] * q[1] - q[0] * p[1]; } return s / 2; };
-  const inPoly = (pt, L) => {
-    let c = false;
-    for (let i = 0, j = L.length - 1; i < L.length; j = i++) {
-      const [xi, yi] = L[i], [xj, yj] = L[j];
-      if ((yi > pt[1]) !== (yj > pt[1]) && pt[0] < (xj - xi) * (pt[1] - yi) / (yj - yi) + xi) c = !c;
-    }
-    return c;
-  };
-  const loops = f.loops.filter((L) => L.length >= 3);
-  if (!loops.length) return;
-  const areas = loops.map(area);
-  const big = areas.reduce((b, a, i) => (Math.abs(a) > Math.abs(areas[b]) ? i : b), 0);
-  const outerSign = Math.sign(areas[big]);
-  const outers = loops.filter((_, i) => Math.sign(areas[i]) === outerSign);
-  const holes = loops.filter((_, i) => Math.sign(areas[i]) !== outerSign);
-  for (const O of outers) {
-    const hs = holes.filter((H) => inPoly(H[0], O));
-    const contour = O.map(([x, y]) => new THREE.Vector2(x, y));
-    const hv = hs.map((H) => H.map(([x, y]) => new THREE.Vector2(x, y)));
-    const faces = THREE.ShapeUtils.triangulateShape(contour, hv);
-    const chart = [...O, ...hs.flat()];
-    // 공유 모서리를 같은 점에서 쪼개도록 (index 쌍 -> 중점) 기억한다: 이웃 삼각형 사이에 틈이 안 생긴다
-    const C = chart.map((p) => p.slice()), P = chart.map(([x, y]) => lift(x, y));
-    const memo = new Map();
-    const mid = (a, b) => {
-      const k = a < b ? a + ',' + b : b + ',' + a;
-      if (!memo.has(k)) {
-        const m = [(C[a][0] + C[b][0]) / 2, (C[a][1] + C[b][1]) / 2];
-        C.push(m); P.push(lift(m[0], m[1])); memo.set(k, C.length - 1);
-      }
-      return memo.get(k);
-    };
-    const len = (a, b) => Math.hypot(P[a][0] - P[b][0], P[a][1] - P[b][1], P[a][2] - P[b][2], P[a][3] - P[b][3]);
-    const T = [];
-    const split = (a, b, c, depth) => {
-      const l = [len(a, b), len(b, c), len(c, a)];
-      const i = l.indexOf(Math.max(...l));
-      if (l[i] < LMAX || depth > 14) { T.push([a, b, c]); return; }
-      if (i === 0) { const m = mid(a, b); split(a, m, c, depth + 1); split(m, b, c, depth + 1); }
-      else if (i === 1) { const m = mid(b, c); split(a, b, m, depth + 1); split(a, m, c, depth + 1); }
-      else { const m = mid(c, a); split(a, b, m, depth + 1); split(m, b, c, depth + 1); }
-    };
-    for (const [a, b, c] of faces) split(a, b, c, 0);
-    const base = out.pts.length;
-    for (const p of P) out.pts.push(p);
-    for (const [a, b, c] of T) out.tris.push([base + a, base + b, base + c]);
-  }
-}
 
 // 전체 메시: 꼭짓점의 처음 4D 좌표 X0, 꼭짓점별 스티커, 스티커별 (조각, 색, 꼭짓점 범위)
 let X0, N0, vSticker, TRI, stickers;   // N0 = 꼭짓점의 4D normal (faceNormals)
 const meshBad = [];          // 넓이가 안 맞는 면 (삼각분할 확인용)
 window.__meshBad = meshBad;
 let gapEps = [0, 0];          // 지금 틈 (라디안): [조각, 색]
-// 면의 4D normal: 면은 초평면 n̂·x = d 위에 있으므로, 점 x 에서 S³ 안의 normal 은 n̂ 을 S³ 의 접공간으로 projection 한 n̂ − (n̂·x) x.
-// stereographic projection 이 등각이라, 이 벡터를 미분으로 옮기면 화면에서도 면에 수직이다 (vertex shader).
-// 부호는 삼각형의 감긴 방향에 맞춘다 (DoubleSide 조명이 gl_FrontFacing 으로 normal 을 뒤집으므로):
-// view 의 원점 x = e₄ 에서 R³ 의 (e1 × e2)·n > 0 은 det[x, e1, e2, n] < 0 과 같고, 회전 (det +1) 과 위치에 따라 바뀌지 않는다.
-// 가는 조각 삼각형은 구면 위로 올리면서 접혀 반대로 감기기도 한다 → 꼭짓점 순서를 바꿔 맞춘다.
-function faceNormals(f, out, p0, t0) {
-  const [a, b, c] = [f.U1, f.U2, f.N0];
-  const d3 = (i, j, k) => a[i] * (b[j] * c[k] - b[k] * c[j]) - a[j] * (b[i] * c[k] - b[k] * c[i]) + a[k] * (b[i] * c[j] - b[j] * c[i]);
-  let n = [d3(1, 2, 3), -d3(0, 2, 3), d3(0, 1, 3), -d3(0, 1, 2)];
-  const l = Math.hypot(...n);
-  n = n.map((t) => t / l);
-  for (let i = p0; i < out.pts.length; i++) {
-    const x = out.pts[i], c0 = dot4(n, x), v = n.map((t, k) => t - c0 * x[k]), lv = Math.hypot(...v) || 1;
-    out.nrm.push(v.map((t) => t / lv));
-  }
-  const ds = [];
-  let sum = 0;
-  for (let q = t0; q < out.tris.length; q++) {
-    const [i, j, k] = out.tris[q], x = out.pts[i];
-    const d = det4([x, out.pts[j].map((t, r) => t - x[r]), out.pts[k].map((t, r) => t - x[r]), out.nrm[i]]);
-    ds.push(d); sum += d;
-  }
-  if (sum > 0) for (let i = p0; i < out.nrm.length; i++) out.nrm[i] = out.nrm[i].map((t) => -t);
-  ds.forEach((d, q) => { if (d * sum < 0) { const [i, j, k] = out.tris[t0 + q]; out.tris[t0 + q] = [i, k, j]; } });
-}
 function stickerMesh(st, si, lv) {  // 캐시된 단계별 메시 (처음 좌표)
   if (st.lv[lv]) return st.lv[lv];
   const faces = stickerFaces(st.cons, gapEps[0], gapEps[1], stepOf(lv));
   const out = { pts: [], nrm: [], tris: [] };
-  LMAX = lmOf(lv);
   for (const f of faces) {
     const t0 = out.tris.length, p0 = out.pts.length;
-    faceMesh(f, out);
+    faceMesh(f, out, lmOf(lv));
     faceNormals(f, out, p0, t0);
-    // 확인: 메시 넓이 (평평한 삼각형이라 조금 작게 나옴) vs 계산한 넓이
+    // 확인: 메시 넓이 (평평한 삼각형이라 조금 작게 나옴) vs 계산한 넓이. 모서리 길이보다 작은 면은 거친 단계에서 오차가 커서 LM² 만큼 봐준다
     if (lv === COARSE || f.area === undefined) continue;
     let A = 0;
     for (let q = t0; q < out.tris.length; q++) {
@@ -215,7 +115,7 @@ function stickerMesh(st, si, lv) {  // 캐시된 단계별 메시 (처음 좌표
       const uu = dot4(u, u), vv = dot4(v, v), uv = dot4(u, v);
       A += Math.sqrt(Math.max(uu * vv - uv * uv, 0)) / 2;
     }
-    if (Math.abs(A / f.area - 1) > 0.05) meshBad.push({ sticker: si, level: lv, area: f.area, mesh: A, loops: f.loops.length });
+    if (Math.abs(A - f.area) > (lv === 0 ? 0.1 : 0.05) * f.area + 0.1 * LM[lv] ** 2) meshBad.push({ sticker: si, level: lv, area: f.area, mesh: A, loops: f.loops.length });
   }
   out.cen = [0, 1, 2, 3].map((a) => out.pts.reduce((t, p) => t + p[a], 0) / Math.max(1, out.pts.length));
   st.lv[lv] = out;
@@ -339,7 +239,6 @@ const BRIGHT = 0.35;     // 잡은 블록과 hover 블록에 다 속한 조각�
 let hoverGrip = null, hoverSet = null;   // 잡기 전 미리보기 (스티커나 grip 버튼에 올렸을 때)
 const cellColors = [];
 let paletteHex = null;
-const PALETTE = ["#f2f2ee", "#15ffea", "#00aa6a", "#ffbf15", "#559595", "#aabfff", "#d46abf", "#5580ea", "#bf95ff", "#d4556a", "#00bfff", "#eaaad4", "#95aa00", "#ffbf95", "#d46a00", "#aaeaaa"];
 
 let depthMesh = null;
 const texUniforms = { pieceTex: { value: null }, stickerTex: { value: null } };
@@ -407,11 +306,9 @@ function buildBuffers() {
   depthMesh = new THREE.Mesh(geo, depthMats);
   depthMesh.renderOrder = 1;
   for (const o of [mesh, depthMesh]) { o.frustumCulled = false; o.raycast = () => {}; scene.add(o); }
-  // 16칸 색 (cell = grip 순서). exp_colors.py 후보 2: OKLab 에서 음영을 감안해 고른 16색 (흰색 하나 고정, chroma <= 0.17),
-  // 가장 비슷한 색 짝들은 같은 조각에 안 나오는 cell (부호 3개 다름) 에. 흰색이 ++++ 에 오도록 마지막 부호를 뒤집는 대칭을 적용
-  // (거리 관계는 그대로). 후보 비교용 ?pal=1|2|3 (palettes.json) 은 남겨 둔다.
+  // 색은 퍼즐 파일의 grip 별 색. 16-cell 후보 비교용 ?pal=1|2|3 (palettes.json, exp_colors.py) 은 남겨 둔다.
   if (!cellColors.length) for (let i = 0; i < G.grips.length; i++) {
-    cellColors.push(new THREE.Color((paletteHex || PALETTE)[i]));
+    cellColors.push(new THREE.Color(paletteHex ? paletteHex[i] : G.grips[i].color));
   }
 }
 
@@ -693,7 +590,7 @@ renderer.domElement.addEventListener('pointermove', (e) => {
   V4 = mat4mul(mat4mul(planeRot(0, 3, dx * 0.006), planeRot(1, 3, -dy * 0.006)), V4);
   rebuild();
   realignDial();
-  markBack();
+  markOrigin();
 });
 window.addEventListener('pointerup', (e) => {
   if (!down) return;
@@ -1115,7 +1012,8 @@ async function run(label, fn) {
 // 시점 = V4, 카메라 (방향, 중심, up, 처음 거리에 대한 비), 슬라이더 셋, 색 체크리스트. 데이터 파일마다 key 하나.
 // 저장은 바뀐 뒤 0.4초 (rebuild, setState, 카메라 조작 끝) 와 페이지를 떠날 때. 불러오다 실패하면 버리고 처음 상태로 시작.
 // ---------------------------------------------------------------------------
-const SAVE_KEY = `fc16-state-v1:${DATA_FILE}`;
+// 16-cell 의 key 는 퍼즐이 하나뿐이던 때의 이름 그대로 둔다 (저장된 상태가 이어지게).
+const SAVE_KEY = `fc16-state-v1:${PUZZLE === DEFAULT_PUZZLE ? 'sphere_1_2.json' : PUZZLE}`;
 let saveTimer = 0;
 function saveNow() {
   if (!booted) return;
@@ -1252,6 +1150,8 @@ function scrambleButtons() {
 const pause = () => new Promise((r) => setTimeout(r, 16));   // 진행 막대가 그려지게 (rAF 는 숨은 창에서 느려서 안 씀)
 async function scramble(btn, jumble) {
   if (scrambling) { scrambling.stop = true; return; }
+  if (!G.blocking) jumble = false;               // 막는 stop 이 없으면 모양 보존 회전만 (stop 계산이 필요 없어 빠르다)
+  const nPlain = G.plain ? SCRAMBLE_N : 0;
   if (busy || animating) return;
   if (sel) { sel = null; movingSet = new Set(); preview = null; hoverGrip = null; hoverSet = null; buildDial(); }
   scrambling = { btn, label: btn.textContent, stop: false };
@@ -1261,12 +1161,12 @@ async function scramble(btn, jumble) {
   busy = true;
   scrambleButtons();
   document.body.style.cursor = 'progress';
-  const total = SCRAMBLE_N + (jumble ? SCRAMBLE_M : 0);
+  const total = nPlain + (jumble ? SCRAMBLE_M : 0);
   let done = 0, prev = -1;
   try {
     call('S_.scramble_start() or "null"');
-    while (done < SCRAMBLE_N && !scrambling.stop) {
-      const k = Math.min(PLAIN_BATCH, SCRAMBLE_N - done);
+    while (done < nPlain && !scrambling.stop) {
+      const k = Math.min(PLAIN_BATCH, nPlain - done);
       prev = call(`S_.scramble_plain(${k}, ${prev})`);
       done += k;
       btn.style.setProperty('--p', done / total);
@@ -1345,11 +1245,11 @@ function fitCamera(keep = false) {
   };
   camTween = requestAnimationFrame(step);
 }
-$('front').onclick = () => moveViewTo(frontView(), true);
+$('front').onclick = () => moveViewTo(frontView(G.grips[0].m), true);
 
-function viewWithBack(m) {
+function viewWithOrigin(m) {
   const n = Math.hypot(...m);
-  const w = m.map((t) => -t / n);            // V4[3] = -m̂  →  V4ᵀ(0,0,0,-1) = m̂ (극)
+  const w = m.map((t) => t / n);             // V4[3] = m̂  →  m̂ 이 화면 가운데 (원점), 무한점은 −m̂
   const rows = [];
   const cands = [V4[0], V4[1], V4[2], [1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]];
   for (const c of cands) {
@@ -1363,15 +1263,14 @@ function viewWithBack(m) {
   if (det4(V) < 0) V[0] = V[0].map((t) => -t);
   return V;
 }
-function backIndex() {                       // 지금 극에 가장 가까운 cell
-  const pole = [0, 1, 2, 3].map((a) => -V4[3][a]);
+function originIndex() {
   let best = 0, bv = -Infinity;
-  G.grips.forEach((g, gi) => { const v = dot4(g.m, pole) / Math.hypot(...g.m); if (v > bv) { bv = v; best = gi; } });
+  G.grips.forEach((g, gi) => { const v = dot4(g.m, V4[3]) / Math.hypot(...g.m); if (v > bv) { bv = v; best = gi; } });
   return best;
 }
-function markBack() {
-  const b = backIndex();
-  $('backs').querySelectorAll('button').forEach((el, i) => el.setAttribute('aria-pressed', i === b ? 'true' : 'false'));
+function markOrigin() {
+  const b = originIndex();
+  $('origins').querySelectorAll('button').forEach((el, i) => el.setAttribute('aria-pressed', i === b ? 'true' : 'false'));
 }
 // 시점을 부드럽게 옮긴다. 두 회전의 합성으로 간다:
 // (1) 극 방향 a = V4[3] 을 b = target[3] 으로 보내는 span(a, b) 평면 안의 회전 (각 θ 를 나눠서).
@@ -1379,7 +1278,7 @@ function markBack() {
 // (2) 남은 차이 C = target Fᵀ 는 마지막 축을 고정하는 3D 회전이라 quaternion slerp.  끝에서 정확히 target.
 function moveViewTo(target, resetCam = false) {
   const from = V4.map((r) => r.slice());
-  const done = () => { V4 = target; rebuild(); if (resetCam) fitCamera(false); markBack(); realignDial(); relevel(); };
+  const done = () => { V4 = target; rebuild(); if (resetCam) fitCamera(false); markOrigin(); realignDial(); relevel(); };
   if (reduceMotion) return done();
   const A = from[3], B = target[3], c = dot4(A, B);
   let P = B.map((t, i) => t - c * A[i]);
@@ -1474,13 +1373,55 @@ function animate() {
   if (syncDialCamera()) { refreshAxisDepth(); renderDial(); }
 }
 
+// 퍼즐마다 다른 화면: 제목, 버튼 칸 수, scramble 버튼과 도움말, 퍼즐 고르기.
+function fitPageToPuzzle() {
+  document.title = G.title;
+  const n = G.grips.length, cols = n <= 16 ? 4 : n <= 36 ? 6 : 8;
+  document.documentElement.style.setProperty('--cols', cols);
+  document.documentElement.style.setProperty('--half', cols / 2);
+  // 이름이 부호 네 개처럼 길면 자간을 벌리고, 짧은 번호면 그대로
+  document.documentElement.style.setProperty('--grip-track', G.grips.some((g) => /^[+-]+$/.test(g.name)) ? '0.12em' : '0');
+  const two = G.blocking && G.plain;             // scramble 이 두 가지로 갈리는 퍼즐
+  $('scr-plain').hidden = !two;
+  const what = two ? 'Both scrambles start from the solved puzzle. Scramble makes 200 turns that keep the shape, then 20 random turns that may block some grips; Scramble without blocking makes only the first part.'
+    : G.blocking ? 'Scramble starts from the solved puzzle and makes 20 random turns that may block some grips.'
+      : 'Scramble starts from the solved puzzle and makes 200 random turns.';
+  $('scr-help').textContent = what;
+}
+/** 처음 숨김 각도: 기본 10° 로 뒤 cell 의 스티커가 반 이상 숨으면 (16-cell d = 1/2: 20개 중 14개) 그대로,
+ *  아니면 맞춘 상태에서 모두 숨는 가장 작은 각도. 잘게 잘린 퍼즐에서는 10° 로 뒤 cell 의 일부만 숨어서 남은 조각이 그림 전체를 덮는다 (16-cell d = √3/6). */
+function firstHide() {
+  const pole = V4[3].map((t) => -t);
+  let back = 0;
+  G.grips.forEach((g, i) => { if (dot4(pole, g.m) / g.c > dot4(pole, G.grips[back].m) / G.grips[back].c) back = i; });
+  const at = G.stickers.filter((st) => st.color === back).map((st) => Math.acos(Math.max(-1, Math.min(1, maxDotOnRegion(st.ocons, pole)))) * 180 / Math.PI);
+  if (at.filter((t) => t < hideDeg).length * 2 >= at.length) return;
+  const far = Math.max(...at);
+  $('s3').value = Math.ceil(1000 * Math.log(far / 2 + 1) / Math.log(91)) + 1;
+  hideDeg = hideOf(+$('s3').value); HIDE_COS = Math.cos(hideDeg * Math.PI / 180);
+  showSliderValues();
+}
+
+async function buildPicker() {
+  $('todepth').href = `depth.html?puzzle=${encodeURIComponent(PUZZLE)}`;
+  let list = [];
+  try { list = await (await fetch('puzzles/index.json', { cache: 'no-store' })).json(); } catch (e) { console.warn('puzzle list not loaded', e); }
+  const pick = $('pick');
+  if (list.length < 2) return;
+  for (const p of list) pick.add(new Option(p.title, p.id, false, p.id === PUZZLE));
+  pick.value = PUZZLE;
+  pick.hidden = false;
+  pick.onchange = () => { const u = new URL(location.href); u.searchParams.set('puzzle', pick.value); location.href = u.href; };   // 지금 상태는 pagehide 에서 저장
+}
+
 async function boot() {
   resize();
   animate();
+  buildPicker();
   py = await loadPyodide();
   $('loading').textContent = 'Loading numpy';
   await py.loadPackage('numpy');
-  for (const f of ['cube.py', 'sphere.py', 'sphere_fast.py', 'sim.py']) {
+  for (const f of ['field.py', 'cube.py', 'sphere.py', 'sphere_fast.py', 'sim.py']) {
     const res = await fetch(`../${f}`, { cache: 'no-store' });
     if (!res.ok) throw new Error(`couldn’t fetch ${f} (HTTP ${res.status})`);
     py.FS.writeFile(f, await res.text());
@@ -1490,7 +1431,15 @@ async function boot() {
   if (!res.ok) throw new Error(`couldn’t fetch ${DATA_FILE} (HTTP ${res.status})`);
   const text = await res.text();
   const data = JSON.parse(text);
-  G = { stickers: data.render.stickers, grips: data.render.grips, pieces: data.render.pieces, gap: data.gap };
+  if (data.fast.field) {                         // 좌표에 무리수가 있는 퍼즐만 (field.py 가 쓴다)
+    $('loading').textContent = 'Loading sympy';
+    await py.loadPackage(['sympy', 'gmpy2']);     // gmpy2 가 있으면 sympy 의 유리수 계산이 빨라진다
+    $('loading').textContent = 'Loading the puzzle';
+  }
+  G = { stickers: data.render.stickers, grips: data.render.grips, pieces: data.render.pieces, title: data.title,
+    blocking: data.blocking, plain: data.symmetry.plain.some((t) => t.length) };
+  V4 = frontView(G.grips[0].m);
+  fitPageToPuzzle();
   try { await document.fonts.load('600 13px "IBM Plex Sans"', '+−'); } catch (e) { /* 글꼴이 없으면 기본 글꼴로 */ }
   buildMarks();
 
@@ -1514,6 +1463,7 @@ async function boot() {
   await nextFrame();
   makeFaces();
   buildMeshes();
+  if (!saved) firstHide();
   G.grips.forEach((g, i) => {
     const b = document.createElement('button');
     b.textContent = signName(g.name);
@@ -1530,11 +1480,11 @@ async function boot() {
   G.grips.forEach((g, i) => {
     const b = document.createElement('button');
     b.textContent = signName(g.name);
-    b.setAttribute('aria-label', `Put cell ${g.name} at the back`);
-    b.onclick = () => moveViewTo(viewWithBack(g.m));
-    $('backs').appendChild(b);
+    b.setAttribute('aria-label', `Put cell ${g.name} at the origin`);
+    b.onclick = () => moveViewTo(viewWithOrigin(g.m));
+    $('origins').appendChild(b);
   });
-  markBack();
+  markOrigin();
   let st0 = null;
   if (saved && saved.puzzle) {
     $('loading').textContent = 'Restoring your last position';

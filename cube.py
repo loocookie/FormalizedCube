@@ -23,6 +23,8 @@ def sign(x):
     """x의 부호를 exact하게 판정한다 (-1, 0, 1)."""
     if isinstance(x, (int, Fraction)):
         return (x > 0) - (x < 0)
+    if hasattr(x, "sgn"):         # field.Num
+        return x.sgn()
     import sympy
     if x.is_Rational:
         return 1 if x > 0 else (-1 if x < 0 else 0)
@@ -321,6 +323,8 @@ def canon(x):
     확실히 해야 할 때는 Puzzle.same_state(exact 비교)를 쓴다."""
     if isinstance(x, (int, Fraction)):
         return Fraction(x)
+    if hasattr(x, "sgn"):
+        return x
     import sympy
     y = sympy.radsimp(sympy.simplify(x))
     if y.is_Rational:

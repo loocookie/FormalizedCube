@@ -6,7 +6,7 @@ from itertools import permutations, product
 from cube import matmul, transpose, det
 import sim
 
-S = sim.Sim.from_json(open("web/sphere_1_2.json", encoding="utf-8").read())
+S = sim.Sim.from_json(open("web/puzzles/16-cell.json", encoding="utf-8").read())
 F, N = S.F, S.F.N
 I = [[int(i == j) for j in range(4)] for i in range(4)]
 ROT = [M for P in permutations(range(4)) for s in product((1, -1), repeat=4)

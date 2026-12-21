@@ -25,6 +25,7 @@
 
 from fractions import Fraction
 
+from field import Num, exact
 from cube import Piece, Puzzle, axis, dot, sign, solve
 
 
@@ -99,8 +100,8 @@ class SpherePiece(Piece):
         s = Piece.side(self, m, c)            # solid가 한쪽에 있으면 스티커도 그쪽
         if s != 0:
             return s
-        key = (tuple(Fraction(t) for t in m), Fraction(c)) if \
-            all(isinstance(t, (int, Fraction)) for t in list(m) + [c]) else None
+        key = (tuple(exact(t) for t in m), exact(c)) if \
+            all(isinstance(t, (int, Fraction, Num)) for t in list(m) + [c]) else None
         cache = self.__dict__.setdefault("_sc", {})
         if key is not None and key in cache:
             return cache[key]
@@ -146,7 +147,7 @@ def sphere_puzzle(dim, grips, r2=1):
     for i, p in enumerate(pieces):
         sp = SpherePiece(dim, p.cut, vertices=p.vertices, label=i, inc=p.inc)
         if r2 != 1:
-            sp.r2 = Fraction(r2)
+            sp.r2 = exact(r2)
         out.append(sp)
     return Puzzle(out, grips)
 
