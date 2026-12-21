@@ -23,6 +23,9 @@
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; }
+  /* 글자 선택을 막는다: 선택된 것이 있으면 다이얼을 끌 때 브라우저의 끌어 옮기기가 시작돼 회전이 끊긴다. 오류 문구만 복사할 수 있게 둔다 */
+  body { user-select: none; -webkit-user-select: none; }
+  #loading { user-select: text; -webkit-user-select: text; }
   body { font: 14px/1.5 var(--font); color: var(--ink); background: var(--night);
     font-variant-numeric: tabular-nums; }
   #app { display: grid; grid-template-columns: minmax(0, 1fr) 372px; grid-template-rows: minmax(0, 1fr); height: 100%; }

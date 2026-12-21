@@ -986,16 +986,19 @@ poleCanvas.addEventListener('pointermove', (e) => {
   poleCanvas.classList.toggle('axis', !!g);
 });
 poleCanvas.addEventListener('pointerleave', () => { if (!wheel) setHover(null); });
-poleCanvas.addEventListener('pointerup', () => {
+document.addEventListener('dragstart', (e) => e.preventDefault());   // 링크 등을 끌어 옮기기
+poleCanvas.addEventListener('pointercancel', () => endWheel(true));   // 브라우저가 끌기를 끊으면 취소로 본다
+poleCanvas.addEventListener('pointerup', () => endWheel(false));
+function endWheel(cancel) {
   if (!wheel) return;
-  const w = wheel, on = w.on;
+  const w = wheel, on = cancel ? null : w.on;
   wheel = null;
   drawWheel();
   poleCanvas.classList.remove('drag');
   if (on === null) { rotateTo(w.ax, nearDeg(w.ax, 0), () => showRotation(null, 0)); return; }
   const o = w.opts[on];
   rotateTo(w.ax, nearDeg(w.ax, o.adeg), () => applyTurn(o.k));   // 다 돌고 나서 exact 적용
-});
+}
 
 // ---------------------------------------------------------------------------
 // 패널
