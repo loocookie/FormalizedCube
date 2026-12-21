@@ -18,7 +18,7 @@
     fast      FastSphere 데이터 (grip, 스티커 안의 점, facet pole/side/넓이)
     symmetry  grip 별 모양 보존 stop: grip 배치를 보존하는 rotation 중 그 grip 을 고정하고 solved 에서 rigid stop 인 것
     blocking  solved 에서 모양을 보존하지 않는 stop 이 있는가
-    render    gap = 틈의 한계 (gap_limit), 스티커별 조각, 색, 경계 조건 (화면은 이것으로 면을 만든다), 경계 초평면 (exact, solved 판정용)
+    render    sliders = 화면 슬라이더의 범위와 처음 값 (gap_slider, hide_start), 스티커별 조각, 색, 경계 조건 (화면은 이것으로 면을 만든다), 경계 초평면 (exact, solved 판정용)
 
 색: 스티커 = 조각 ∩ (색 영역). 점 x 의 색 = (m·x)/c 가 가장 큰 grip = 다면체 {m·x <= c} 의 facet 을 S^3 로 radial projection 한 것.
 깊이가 모두 같으면 가장 가까운 grip normal 의 Voronoi 와 같다. 경계는 원점을 지나는 초평면 (q_u - q_g)·x = 0, q = m/c.
@@ -209,49 +209,98 @@ def split_colors(p, walls, r2=1):
 
 
 # ---------------------------------------------------------------------------
-# 틈의 한계
+# 화면 슬라이더의 범위와 처음 값 (render.sliders)
 # ---------------------------------------------------------------------------
 
-def _sticker_gap(cons):
-    """스티커 하나가 사라지는 조각 틈 [도] (색 틈은 그 절반). 조건 v·x <= |v| cos β 를 ε 만큼 옮기면 |v| cos(β + ε) 이고,
-    ε 이 커질수록 영역이 줄기만 하므로 비지 않는 가장 큰 ε 을 bisection 으로 찾는다.
+def _caps(cons):
+    """화면용 조건 [w0..w3, e, 색 경계?, facet 아님?] 중 실제 facet → [(단위 법선, 각 β, 틈의 비율)]: v·x <= cos β.
+    조각 틈 ε 을 주면 v·x <= cos(β + ε), 색 경계는 그 절반만 옮긴다."""
+    out = []
+    for *v, e, color, extra in cons:
+        if not extra:
+            l = math.hypot(*v)
+            out.append(([t / l for t in v], math.acos(max(-1.0, min(1.0, e / l))), 0.5 if color else 1.0))
+    return out
+
+
+def _region(conds):
+    """S^3 에서 조건 {v·x <= cos β} 를 모두 만족하는 영역이 비지 않는가.
     화면용 값이라 float 를 가까운 분수로 바꿔 조각 모델 (Piece.split, has_sticker) 을 그대로 쓴다."""
     def frac(t):
         return Fraction(round(t * 10**8), 10**8)
-    N = []
-    for v, e, color in cons:
-        l = math.hypot(*v)
-        N.append(([frac(t / l) for t in v], math.acos(max(-1.0, min(1.0, e / l))), 0.5 if color else 1.0))
+    q = Piece(4, [(axis(4, i, s), 1) for i in range(4) for s in (1, -1)])
+    for v, beta in conds:
+        if beta >= math.pi:
+            return False
+        v, c = [frac(t) for t in v], frac(math.cos(beta))
+        s = Piece.side(q, v, c)
+        if s > 0:
+            return False
+        if s == 0:
+            q = q.split(v, c)[0]
+    return has_sticker(q)
 
-    def fits(eps):
-        q = Piece(4, [(axis(4, i, s), 1) for i in range(4) for s in (1, -1)])
-        for v, beta, w in N:
-            if beta + w * eps >= math.pi:
-                return False
-            c = frac(math.cos(beta + w * eps))
-            s = Piece.side(q, v, c)
-            if s > 0:
-                return False
-            if s == 0:
-                q = q.split(v, c)[0]
-        return has_sticker(q)
-    lo, hi = 0.0, math.pi / 2
-    while hi - lo > 1e-4:
+
+def _bisect(ok, lo, hi):
+    """ok(lo) 쪽이 참, hi 쪽이 거짓인 단조로운 조건의 경계 [라디안]."""
+    while abs(hi - lo) > 1e-4:
         mid = (lo + hi) / 2
-        lo, hi = (mid, hi) if fits(mid) else (lo, mid)
-    return math.degrees(lo)
+        lo, hi = (mid, hi) if ok(mid) else (lo, mid)
+    return lo
+
+
+def _sticker_gap(cons):
+    """스티커 하나가 사라지는 조각 틈 [도] (색 틈은 그 절반): 영역이 비지 않는 가장 큰 ε."""
+    N = _caps(cons)
+    return math.degrees(_bisect(lambda eps: _region([(v, b + w * eps) for v, b, w in N]), 0.0, math.pi / 2))
 
 
 def gap_limit(stickers):
-    """조각 틈 g 와 색 틈 g/2 를 같이 줄 때 첫 스티커가 사라지는 g [도]. 화면의 틈 슬라이더 범위 (web/app.js 의 setGapRange) 가 이 값에 비례한다.
+    """조각 틈 g 와 색 틈 g/2 를 같이 줄 때 첫 스티커가 사라지는 g [도]. 화면의 틈 슬라이더 범위 (gap_slider) 가 이 값에 비례한다.
     회전으로 겹치는 스티커는 경계 법선의 Gram 이 같으므로 한 번만 계산한다."""
     kinds = {}
     for st in stickers:
-        cons = [(c[:4], c[4], c[5]) for c in st["cons"] if not c[6]]
-        key = tuple(sorted((c, round(e / math.hypot(*v), 5), tuple(sorted(round(dot(v, w) / math.hypot(*v) / math.hypot(*w), 5) + 0.0 for w, _, _ in cons)))
-                           for v, e, c in cons))
-        kinds.setdefault(key, cons)
+        cons = [(v, round(b, 5), w) for v, b, w in _caps(st["cons"])]
+        key = tuple(sorted((w, b, tuple(sorted(round(dot(v, u), 5) + 0.0 for u, _, _ in cons))) for v, b, w in cons))
+        kinds.setdefault(key, st["cons"])
     return min(map(_sticker_gap, kinds.values())), len(kinds)
+
+
+def gap_slider(gap):
+    """조각 틈 슬라이더 {끝, 간격, 처음 값} [도]. 끝 = 한계의 4/7, 처음 값 = 그 절반: 16-cell (한계 5.26°) 에서 사용자가 정한 3° / 1.5° 가 나오는 비율."""
+    want = gap * 4 / 7
+    k = -math.floor(math.log10(want / 15) + 1e-9)
+    n = max(2, round(want * 10**k))
+    return {"max": round(n / 10**k, 6), "step": round(10.0**-k, 6), "start": round((n + 1) // 2 / 10**k, 6)}
+
+
+HIDE_MIN = 10
+
+
+def hide_start(stickers, grips, rots, gap):
+    """처음 숨김 각도 [도]. 맞춘 상태에서 cell 하나를 원점에 두면 정반대 쪽 cell 이 무한점 둘레에서 그림을 덮으므로 치운다.
+    HIDE_MIN (사용자가 정한 10°) 으로 뒤 cell 의 스티커가 반 이상 숨으면 그대로, 아니면 모두 숨는 가장 작은 각도 (1° 단위로 올림).
+    스티커는 무한점에서 가장 가까운 점까지의 각이 숨김 각도보다 작으면 숨는다 (틈은 처음 값 gap). rotation 으로 겹치는 cell 은 하나만 본다."""
+    out, seen = HIDE_MIN, set()
+    index = {tuple(t / c for t in m): i for i, (m, c) in enumerate(grips)}      # 길이가 달라도 되게 pole 로 비교
+    for g, (m, c) in enumerate(grips):
+        if g in seen:
+            continue
+        for R in rots:
+            seen.add(index[tuple(matvec(R, [t / c for t in m]))])
+        l = math.hypot(*map(float, m))
+        away = [float(t) / l for t in m]              # 무한점 = -away
+        level = [-dot(away, [float(t) for t in u]) / float(c) for u, c in grips]
+        back = level.index(max(level))
+        at = []
+        for st in stickers:
+            if st["color"] == back:
+                N = [(v, b + w * math.radians(gap)) for v, b, w in _caps(st["cons"])]
+                # 무한점에서 t 안 = {away·x <= -cos t}
+                at.append(math.degrees(_bisect(lambda t: _region(N + [(away, math.pi - t)]), math.pi, 0.0)))
+        if 2 * sum(t < HIDE_MIN for t in at) < len(at):
+            out = max(out, math.ceil(max(at) + 0.01))
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -367,6 +416,9 @@ def build(spec, name="puzzle", log=lambda s: None):
 
     rots = rotations(grips)
     step(f"rotations {len(rots)}")
+    sliders = {"gap": gap_slider(gap)}
+    sliders["hide"] = hide_start(stickers, grips, rots, sliders["gap"]["start"])
+    step(f"sliders {sliders}")
     I = [[int(i == j) for j in range(4)] for i in range(4)]
     mats, ids, plain, blocking = [], {}, [], False
     for g, (m, c) in enumerate(grips):
@@ -386,7 +438,7 @@ def build(spec, name="puzzle", log=lambda s: None):
         step("colors")
     return {"title": spec.get("title", name), "depth": str(spec.get("d", spec.get("c"))) if "d2" not in spec else f"√({spec['d2']})",
             "fast": F.to_data(), "symmetry": {"mats": mats, "plain": plain}, "blocking": blocking,
-            "render": {"stickers": stickers, "planes": planes, "pieces": len(P.pieces), "gap": round(gap, 3),
+            "render": {"stickers": stickers, "planes": planes, "pieces": len(P.pieces), "sliders": sliders,
                        "grips": [{"m": [float(t) for t in m], "c": float(c) / r, "name": s, "color": h}
                                  for (m, c), s, h in zip(grips, names, colors)]}}
 

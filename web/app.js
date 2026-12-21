@@ -258,9 +258,9 @@ vec4 toView(vec4 u) {
 }
 vec3 project4(vec4 u) { vec4 x = toView(u); return x.xyz / (1.0 + x.w); }
 `;
-function onGPU(mat, key) {
+function onGPU(mat, key, uniforms = texUniforms) {
   mat.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, texUniforms);
+    Object.assign(sh.uniforms, uniforms);
     sh.vertexShader = sh.vertexShader.replace('#include <common>', VERT_HEAD)
       .replace('#include <beginnormal_vertex>', 'vec4 nv4 = toView(n4);\nvec3 objectNormal = normalize(nv4.xyz - project4(x4) * nv4.w);')
       .replace('#include <begin_vertex>', 'vec3 transformed = project4(x4);\nvPaint = texelFetch(stickerTex, ivec2(int(ids.y + 0.5), 0), 0);');
@@ -697,53 +697,60 @@ let ballMesh = null;
 const axisGroup = new THREE.Group();
 ballGroup.add(axisGroup);
 
+// 공 = 본체와 같은 shader (onGPU) 에 시점 행렬 [B; m̂] 을 준 것: y = Bx/(1 + m̂·x). normal 도 본체처럼 정확해서 면이 매끈하다.
+// 세밀함은 본체와 따로 고른다: 본체의 단계는 본체 화면에서의 크기로 정한 것이라, 거기서 작거나 숨은 스티커가 여기서는 거칠게 보였다.
+// 여기서는 배율 1/(1 + m̂·x) 가 거의 고르므로 모두 같은 단계 = 화면 모서리 길이가 DIAL_EDGE (공 반지름 2.4 기준) 이하인 첫 단계.
+const DIAL_EDGE = 0.45;
+const ballUniforms = { pieceTex: { value: null }, stickerTex: { value: null } };
+const ballMat = onGPU(new THREE.MeshLambertMaterial({ side: THREE.DoubleSide }), 's3-lambert', ballUniforms);
 function buildBall() {
+  const t0 = performance.now();
   if (ballMesh) { ballGroup.remove(ballMesh); ballMesh.geometry.dispose(); ballMesh = null; }
   if (!sel || !sel.open) return;
   const B = sel.basis, nm = Math.hypot(...sel.m), mh = sel.m.map((t) => t / nm);
-  const d = frac(sel.c) / nm;
-  const k = BALL_R * (1 + d) / Math.sqrt(1 - d * d);   // cap 경계 (반지름 ρ/(1+d)) 를 BALL_R 로
-  const P3 = new Float32Array(X0.length / 4 * 3);
-  const used = new Uint8Array(stickers.length);
-  stickers.forEach((st, si) => {
-    if (!movingSet.has(st.piece)) return;
-    used[si] = 1;
-    const M = pieceMatrix(st.piece);
-    let cx = 0, cy = 0, cz = 0;
-    for (let v = st.v0; v < st.v1; v++) {
-      const x0 = [X0[v * 4], X0[v * 4 + 1], X0[v * 4 + 2], X0[v * 4 + 3]];
-      const x = mv(M, x0);
-      const w = 1 + dot4(mh, x);
-      for (let a = 0; a < 3; a++) P3[v * 3 + a] = k * dot4(B[a], x) / w;
-      cx += P3[v * 3]; cy += P3[v * 3 + 1]; cz += P3[v * 3 + 2];
-    }
-    const n = st.v1 - st.v0, sh = 0.94;             // 스티커(색)끼리 살짝 띄운다
-    cx /= n; cy /= n; cz /= n;
-    for (let v = st.v0; v < st.v1; v++) {
-      P3[v * 3] = cx + sh * (P3[v * 3] - cx);
-      P3[v * 3 + 1] = cy + sh * (P3[v * 3 + 1] - cy);
-      P3[v * 3 + 2] = cz + sh * (P3[v * 3 + 2] - cz);
-    }
-  });
-  const pos = [], col = [];
-  const nt = TRI.length / 3;
-  for (let q = 0; q < nt; q++) {
-    const a = TRI[q * 3], b = TRI[q * 3 + 1], c = TRI[q * 3 + 2];
-    const si = vSticker[a];
-    if (!used[si]) continue;
-    const cc = cellColors[stickers[si].color];
-    // hover 한 grip 블록에도 속하는 조각은 밝게 (본체와 같은 표시)
-    const br = hoverSet && hoverSet.has(stickers[si].piece) ? BRIGHT : 0;
-    const r = cc.r + (1 - cc.r) * br, g = cc.g + (1 - cc.g) * br, bl = cc.b + (1 - cc.b) * br;
-    for (const v of [a, b, c]) { pos.push(P3[v * 3], P3[v * 3 + 1], P3[v * 3 + 2]); col.push(r, g, bl); }
+  const d = frac(sel.c) / nm, rho = Math.sqrt(1 - d * d);
+  if (!ballUniforms.pieceTex.value) {
+    ballUniforms.pieceTex.value = floatTex(4, G.pieces);
+    ballUniforms.stickerTex.value = floatTex(G.stickers.length, 1);
   }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  geo.computeVertexNormals();
-  ballMesh = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+  const V = [...B, mh], PT = ballUniforms.pieceTex.value, ST = ballUniforms.stickerTex.value;
+  for (const i of movingSet) {
+    const o = S.orients[i];
+    PT.image.data.set(mat4mul(V, [o.slice(0, 4), o.slice(4, 8), o.slice(8, 12), o.slice(12, 16)]).flat(), i * 16);
+  }
+  const fit = LM.findIndex((l) => l * BALL_R / rho <= DIAL_EDGE), lv = fit < 0 ? LM.length - 1 : fit;
+  const used = [];
+  let nv = 0, nt = 0;
+  G.stickers.forEach((st, si) => {
+    if (!movingSet.has(st.piece)) return;
+    const out = stickerMesh(st, si, st.level === COARSE ? COARSE : lv);
+    used.push([st, si, out]); nv += out.pts.length; nt += out.tris.length;
+    const cc = cellColors[st.color];
+    // hover 한 grip 블록에도 속하는 조각은 밝게 (본체와 같은 표시)
+    const br = hoverSet && hoverSet.has(st.piece) ? BRIGHT : 0;
+    ST.image.data.set([cc.r + (1 - cc.r) * br, cc.g + (1 - cc.g) * br, cc.b + (1 - cc.b) * br, 1], si * 4);
+  });
+  PT.needsUpdate = ST.needsUpdate = true;
+  const X = new Float32Array(nv * 4), N = new Float32Array(nv * 4), ids = new Float32Array(nv * 2), T = new Uint32Array(nt * 3);
+  const flip = det4(V) < 0;                          // 거울상이면 삼각형이 반대로 감긴다 → 순서를 바꿔 normal 과 맞춘다
+  let v = 0, t = 0;
+  for (const [st, si, out] of used) {
+    for (const [a, b, c] of out.tris) { T[t++] = v + a; T[t++] = v + (flip ? c : b); T[t++] = v + (flip ? b : c); }
+    for (let i = 0; i < out.pts.length; i++, v++) { X.set(out.pts[i], v * 4); N.set(out.nrm[i], v * 4); ids[v * 2] = st.piece; ids[v * 2 + 1] = si; }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('x4', new THREE.BufferAttribute(X, 4));
+  g.setAttribute('n4', new THREE.BufferAttribute(N, 4));
+  g.setAttribute('ids', new THREE.BufferAttribute(ids, 2));
+  g.setIndex(new THREE.BufferAttribute(T, 1));
+  g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1);
+  ballMesh = new THREE.Mesh(g, ballMat);
+  ballMesh.frustumCulled = false;
+  ballMesh.raycast = () => {};
+  ballMesh.scale.setScalar(BALL_R * (1 + d) / rho);  // cap 경계 (반지름 ρ/(1+d)) 를 BALL_R 로
   ballMesh.userData.basis = B.map((r) => r.slice());
   ballGroup.add(ballMesh);
+  window.__ball = { ms: performance.now() - t0, tris: nt, level: lv };   // 확인용
 }
 
 function realignDial() {
@@ -1026,7 +1033,7 @@ function saveNow() {
     localStorage.setItem(SAVE_KEY, JSON.stringify({
       puzzle: py.runPython('S_.save_json()'),
       timer: { phase: timer.phase, elapsed: timerMs() },   // 껐다 켜면 멈춘 시간부터 다시 (꺼져 있던 동안은 안 셈)
-      V4, s1: $('s1').value, s2: $('s2').value, s3: $('s3').value, centers: $('centers').checked,
+      V4, s1: $('s1').value, s2: $('s2').value, hide: hideDeg, centers: $('centers').checked,
       colors: colorOn ? Array.from(colorOn) : null,
       cam: { dir: off.clone().normalize().toArray(), ratio: off.length() / camDist0,
              target: controls.target.toArray() },
@@ -1344,9 +1351,23 @@ function regap(coarse) {
     remesh();
   });
 }
-// Hide near infinity 는 log 비슷한 눈금: 슬라이더 u ∈ [0, 1] → θ = 2°(91^u − 1). 0° 와 180° 에 닿고, 작은 각도 쪽이 촘촘하다
-// (작은 각도에서는 1° 만 바꿔도 그림이 크게 바뀌고, 큰 각도에서는 덜 바뀜). 기본 10° ↔ u = ln 6 / ln 91.
-const hideOf = (v) => 2 * (Math.pow(91, v / 1000) - 1);
+// Hide near infinity 는 log 비슷한 눈금: 슬라이더 u ∈ [0, 1] → θ = a((180/a + 1)^u − 1). 0° 와 180° 에 닿고, 작은 각도 쪽이 촘촘하다
+// (작은 각도에서는 1° 만 바꿔도 그림이 크게 바뀌고, 큰 각도에서는 덜 바뀜). a 는 퍼즐의 처음 각도가 늘 같은 자리 (HIDE_AT) 에 오게 정한다:
+// 처음 각도 10° 이면 a = 2. 처음 각도가 180·HIDE_AT = 71° 에 가까울수록 고른 눈금이 되고, 넘으면 고른 눈금 그대로 (자리는 더 오른쪽).
+const HIDE_AT = Math.log(6) / Math.log(91);
+let hideA = 2;
+const hideOf = (v) => hideA * (Math.pow(180 / hideA + 1, v / 1000) - 1);
+function setHideScale(start) {
+  let lo = Math.log(1e-3), hi = Math.log(1e5);          // a 가 커질수록 HIDE_AT 자리의 각도가 커진다
+  for (let i = 0; i < 80; i++) { hideA = Math.exp((lo + hi) / 2); if (hideOf(1000 * HIDE_AT) < start) lo = Math.log(hideA); else hi = Math.log(hideA); }
+}
+function readHide() { hideDeg = hideOf(+$('s3').value); HIDE_COS = Math.cos(hideDeg * Math.PI / 180); }
+/** 슬라이더를 deg 이상인 첫 칸에 놓는다. */
+function setHide(deg) {
+  $('s3').value = Math.ceil(1000 * Math.log(deg / hideA + 1) / Math.log(180 / hideA + 1) - 1e-6);
+  readHide();
+  showSliderValues();
+}
 const fmtDeg = (x) => (x < 9.95 ? x.toFixed(1) : Math.round(x).toString()) + '°';
 $('centers').addEventListener('change', () => { updateMarks(); hoverMark(null); saveSoon(); });
 function showSliderValues() {
@@ -1354,10 +1375,10 @@ function showSliderValues() {
   $('v1').value = (+$('s1').value).toFixed(+$('s1').step < 0.1 ? 2 : 1) + '°';
   $('v2').value = String(+(+$('s2').value).toFixed(2)) + '°';
 }
-hideDeg = hideOf(+$('s3').value); HIDE_COS = Math.cos(hideDeg * Math.PI / 180);
+readHide();
 showSliderValues();
 $('s3').addEventListener('input', () => {
-  hideDeg = hideOf(+$('s3').value); HIDE_COS = Math.cos(hideDeg * Math.PI / 180);
+  readHide();
   showSliderValues();
   rebuild();
 });
@@ -1391,28 +1412,13 @@ function fitPageToPuzzle() {
       : 'Scramble starts from the solved puzzle and makes 200 random turns.';
   $('scr-help').textContent = what;
 }
-/** 틈 슬라이더의 범위와 처음 값. 퍼즐 파일의 gap = 조각 틈과 색 틈 (그 절반) 을 같이 줄 때 첫 스티커가 사라지는 조각 틈 (build_puzzle.py 의 gap_limit).
- *  끝 = gap 의 4/7, 처음 값 = 끝의 절반, 색 틈의 끝 = 조각 틈의 절반. 16-cell (gap 5.26°) 에서 사용자가 정한 3° / 1.5° / 1.5° 가 나오는 비율이다. */
-function setGapRange() {
-  const want = G.gap * 4 / 7, step = 10 ** Math.floor(Math.log10(want / 15) + 1e-9), n = Math.max(2, Math.round(want / step));
-  const set = (id, max, st, value) => { const el = $(id); el.step = st; el.max = +max.toFixed(6); el.value = +value.toFixed(6); };
-  set('s1', n * step, step, Math.round(n / 2) * step);
-  set('s2', n * step / 2, step / 2, 0);
-  showSliderValues();
-}
-
-/** 처음 숨김 각도: 기본 10° 로 뒤 cell 의 스티커가 반 이상 숨으면 (16-cell d = 1/2: 20개 중 14개) 그대로,
- *  아니면 맞춘 상태에서 모두 숨는 가장 작은 각도. 잘게 잘린 퍼즐에서는 10° 로 뒤 cell 의 일부만 숨어서 남은 조각이 그림 전체를 덮는다 (16-cell d = √3/6). */
-function firstHide() {
-  const pole = V4[3].map((t) => -t);
-  let back = 0;
-  G.grips.forEach((g, i) => { if (dot4(pole, g.m) / g.c > dot4(pole, G.grips[back].m) / G.grips[back].c) back = i; });
-  const at = G.stickers.filter((st) => st.color === back).map((st) => Math.acos(Math.max(-1, Math.min(1, maxDotOnRegion(st.ocons, pole)))) * 180 / Math.PI);
-  if (at.filter((t) => t < hideDeg).length * 2 >= at.length) return;
-  const far = Math.max(...at);
-  $('s3').value = Math.ceil(1000 * Math.log(far / 2 + 1) / Math.log(91)) + 1;
-  hideDeg = hideOf(+$('s3').value); HIDE_COS = Math.cos(hideDeg * Math.PI / 180);
-  showSliderValues();
+/** 틈과 숨김 각도 슬라이더의 범위와 처음 값: 퍼즐 파일의 sliders (만들 때 계산, build_puzzle.py 의 gap_slider, hide_start). 색 틈의 끝 = 조각 틈의 절반. */
+function setSliders({ gap, hide }) {
+  const set = (id, max, step, value) => { const el = $(id); el.step = step; el.max = max; el.value = value; };
+  set('s1', gap.max, gap.step, gap.start);
+  set('s2', gap.max / 2, gap.step / 2, 0);
+  setHideScale(hide);
+  setHide(hide);
 }
 
 async function buildPicker() {
@@ -1449,11 +1455,11 @@ async function boot() {
     await py.loadPackage(['sympy', 'gmpy2']);     // gmpy2 가 있으면 sympy 의 유리수 계산이 빨라진다
     $('loading').textContent = 'Loading the puzzle';
   }
-  G = { stickers: data.render.stickers, grips: data.render.grips, pieces: data.render.pieces, gap: data.render.gap, title: data.title,
+  G = { stickers: data.render.stickers, grips: data.render.grips, pieces: data.render.pieces, title: data.title,
     blocking: data.blocking, plain: data.symmetry.plain.some((t) => t.length) };
   V4 = frontView(G.grips[0].m);
   fitPageToPuzzle();
-  setGapRange();
+  setSliders(data.render.sliders);
   try { await document.fonts.load('600 13px "IBM Plex Sans"', '+−'); } catch (e) { /* 글꼴이 없으면 기본 글꼴로 */ }
   buildMarks();
 
@@ -1466,9 +1472,8 @@ async function boot() {
   }
   const saved = loadSaved();
   if (saved) {                                   // 슬라이더와 시점은 면을 만들기 전에
-    for (const id of ['s1', 's2', 's3']) if (saved[id] != null) $(id).value = saved[id];
-    hideDeg = hideOf(+$('s3').value); HIDE_COS = Math.cos(hideDeg * Math.PI / 180);
-    showSliderValues();
+    for (const id of ['s1', 's2']) if (saved[id] != null) $(id).value = saved[id];
+    setHide(saved.hide ?? 2 * (91 ** (saved.s3 / 1000) - 1));   // s3 = 전에 저장한 것 (눈금이 모두 같던 때의 자리)
     if (typeof saved.centers === 'boolean') $('centers').checked = saved.centers;
     if (Array.isArray(saved.V4) && saved.V4.length === 4) V4 = saved.V4;
     savedColors = saved.colors;
@@ -1477,7 +1482,6 @@ async function boot() {
   await nextFrame();
   makeFaces();
   buildMeshes();
-  if (!saved) firstHide();
   G.grips.forEach((g, i) => {
     const b = document.createElement('button');
     b.textContent = signName(g.name);
