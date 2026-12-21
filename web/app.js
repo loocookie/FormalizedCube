@@ -1,4 +1,4 @@
-// 16-cell jumbling 퍼즐 (구 모델) — 화면 쪽 (float만 다룬다).
+// Face turning 16-cell (구 모델) — 화면 쪽 (float만 다룬다).
 // 퍼즐 = S^3를 grip 초평면으로 자른 것. 열림/멈춤 판정과 회전 적용은 Python(sim.py, sphere_fast.py)이 한다.
 // 화면 = S^3의 stereographic projection. 어떤 회전 뒤에도 겉면이 S^3 그대로라 겹침이 생기지 않는다.
 import * as THREE from 'three';

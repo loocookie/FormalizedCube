@@ -9,14 +9,22 @@ Claude chat에서 진행한 논의와 구현을 이어받는 노트.
 - 직접 요청하지 않은 문제는 풀이를 먼저 주지 않는다.
 - 판정은 exact arithmetic으로 한다 (int, Fraction, sympy, QQ(t)). float는 후보 탐색에만 쓴다. 예외: 시뮬레이터의 열림 판정 (`sphere_fast.py`, 넓이, exact와 대조함).
 
+## 용어 (사용자 결정)
+- **jumbling 퍼즐** = 유한한 unbandaging (조각 split)으로 doctrinaire해질 수 없는 퍼즐. 유한하게 끝나면 **bandage**다.
+  - 충분조건 (bandage): grip normal들을 가능한 모든 stop으로 돌려서 모은 집합이 유한하게 닫히고 c도 보존되면, 그 초평면 전부로 자른 퍼즐이 doctrinaire다.
+  - 충분조건 (jumbling): 위수가 무한한 stop R이 있고 블록을 가르는 cut 중 R이 고정하지 않는 것이 있으면, 그 cut의 궤도가 무한해서 R에 invariant한 유한한 cut 집합이 없다.
+    예: Helicopter Cube의 cos 1/3 (π의 유리수배가 아님).
+- **막는 stop** = 돌린 뒤 일부 grip이 막히는 stop. 이것만으로는 jumbling인지 bandage인지 알 수 없다.
+  전에는 이것을 모두 jumbling이라고 불렀다. 코드의 이름 (`T.jumble`, `scr-jumble`, `jumble_candidates.py` 등)과 "rigid jumbling 후보", "jumbling 위치"는 이 뜻이다.
+
 ## 확정된 모델 결정
 - **Grip:** 공간에 고정된 목록. grip (m, c) = 반공간 {m·x >= c} 하나. normal은 unit이 아니어도 되고, rational로 쓰는 걸 권장.
   - jumbling 중 우연히 생긴 다른 방향의 분리 초평면은 grip으로 인정하지 않는다. "자유 grip" 모델은 보류.
 - **내부 조각은 판정에 참여하지 않는다 (core).** 바깥면(스티커)이 하나도 없는 조각은 실물 퍼즐의 내부 구조에 해당하므로,
   내부 조각 때문에 막히는 grip이 있다면 모델이 잘못된 것이다. `Piece.core = True`로 표시하고 열림/stop 판정에서 뺀다.
   core 조각은 grip과 함께 돌고, 겉면 계산에서 공간을 채우는 용도로만 남긴다 (안 그러면 껍질의 안쪽 면이 겉면으로 잡힌다).
-  - 근거 (16-cell d=1/3, 조각 609 = 껍질 464 + core 145): solved, jumbling 두 종류 뒤에서 열린 grip과 available_turns가 전체 모델과 같았다.
-    모든 stop을 작은 rational 회전(Cayley, ε = ±1/997, 4방향)으로 틀었을 때 맞물린 grip이 다시 막혔다 (solved 28928건, jumbling 뒤 9600건, 예외 0).
+  - 근거 (16-cell d=1/3, 조각 609 = 껍질 464 + core 145): solved, 막는 stop 두 종류 뒤에서 열린 grip과 available_turns가 전체 모델과 같았다.
+    모든 stop을 작은 rational 회전(Cayley, ε = ±1/997, 4방향)으로 틀었을 때 맞물린 grip이 다시 막혔다 (solved 28928건, 막는 stop 뒤 9600건, 예외 0).
     맞물림 없는 일반 위치 80개에서도 열린 grip 집합이 같았다. 증명은 아니고 표본 확인.
   - available_turns의 완전성 논증은 원래 "움직이는 블록의 합집합이 convex"에 기댔다. core를 빼면 블록이 껍질이라
     실제 전제는 "맞물린 초평면의 양쪽 조각이 facet을 맞댄다"이다 (사용자 논증: 껍질 조각은 cut의 양쪽에 항상 있으므로 어느 쪽으로 틀어도 막힌다).
@@ -58,9 +66,9 @@ Claude chat에서 진행한 논의와 구현을 이어받는 노트.
   - `Puzzle.turn_sources(m, c)`: 후보 고르기 재료 (moving, fixed, src, tgt). core 조각은 빠진다. pole view도 이걸 쓴다.
   - `Piece.core`, `Puzzle.blockers()`: core는 `is_open`과 `turn_sources`에서 빠지고, `grip_pieces`(같이 도는 조각)에는 들어간다.
   - `facet_list(p)`: 조각의 facet 목록 (cut index, 꼭짓점 index), 조각에 캐시 (회전해도 안 바뀜).
-  - `surface_patches(puzzle, internal)`: jumbling으로 드러난 내부 면 (exact). 같은 초평면(pole v/d로 식별)에서 반대쪽 facet과
+  - `surface_patches(puzzle, internal)`: 회전으로 드러난 내부 면 (exact). 같은 초평면(pole v/d로 식별)에서 반대쪽 facet과
     꼭짓점 집합이 같으면 가려진 것. 짝 없는 facet만 초평면 위 3D 좌표로 옮겨 반대쪽 facet들과 차집합 (`split` 반복, bbox 필터).
-    검증: 16-cell 90° jumbling 뒤 patch 104개, 모두 n·x = 2/3 위, 부피 합 2.469136 = 2(vol S - vol(S∩-S)) (단면과 중심 반전으로 따로 계산).
+    검증: 16-cell 90° 막는 stop 뒤 patch 104개, 모두 n·x = 2/3 위, 부피 합 2.469136 = 2(vol S - vol(S∩-S)) (단면과 중심 반전으로 따로 계산).
     약 0.9초.
   - 속도 (16-cell d=1/3에서 grip당 0.43초 → 0.11초, solved의 가장 무거운 grip도 0.13초. 결과는 최적화 전과 완전히 같음을 확인):
     - `Piece.side`: 좌표가 전부 rational이면 정수화한 꼭짓점(`_int_verts`, turn 때 무효화)으로 판정. 초평면 정수화는 `_int_scaled_cached`.
@@ -78,15 +86,15 @@ Claude chat에서 진행한 논의와 구현을 이어받는 노트.
   - 600-cell은 `python jumble_candidates.py 600` (느림).
 - `exp_3x4.py` — 3^4에서 θ 회전 뒤 grid 움직임 탐색. 인자 `[depth] [start] [end]`.
 - `exp_heli.py` — Helicopter Cube 검증.
-- `exp_16cell.py` — 16-cell 90° jumbling exact 확인. 인자 `[depth 분자] [depth 분모]`.
+- `exp_16cell.py` — 16-cell 90° 막는 stop exact 확인. 인자 `[depth 분자] [depth 분모]`.
 - `sim_poly.py` — 이전 polytope 시뮬레이터 API (참고용, 화면은 더 이상 안 씀). `Sim(num, den)`: `init_json`, `state_json`(조각별 orient + patches), `select`, `apply`, `undo`, `reset`.
-  이때의 화면: 겉면만 (스티커 + jumbling으로 드러난 내부 면) 4D perspective projection. 조각을 덩어리로 그리면 w 깊이가 다른 조각끼리 겹친다.
-  스티커만 그리면 jumbling 뒤에 구멍처럼 보인다: 단면 P∩H가 T_d 대칭뿐이라 jumbling (O \ A₄ = 반사 × 중심 반전)이 단면을 뒤집고 H 위의 내부 면이 드러난다.
+  이때의 화면: 겉면만 (스티커 + 회전으로 드러난 내부 면) 4D perspective projection. 조각을 덩어리로 그리면 w 깊이가 다른 조각끼리 겹친다.
+  스티커만 그리면 막는 stop 뒤에 구멍처럼 보인다: 단면 P∩H가 T_d 대칭뿐이라 막는 stop (O \ A₄ = 반사 × 중심 반전)이 단면을 뒤집고 H 위의 내부 면이 드러난다.
 - `sim.py` — 시뮬레이터용 Python API (구 모델). `python sim.py build [num den]`이 `web/sphere_<num>_<den>.json`을 만든다
   (FastSphere 데이터 + 스티커별 경계 면, d=1/3에서 2.6MB 6초, d=1/2(현재)에서 1.1MB 1.8초). 스티커 = 조각 ∩ orthant (orthant = 16-cell cell의 radial projection = 색).
   브라우저는 `Sim.from_json`으로 불러오기만 한다 (불러오기 0.24초, select 0.15초, apply 0.02초, CPython 기준).
 - `web/index.html`, `web/app.js` — 시뮬레이터 화면 (three.js + Pyodide, CDN). `../cube.py`, `../sim.py`를 fetch해서 Pyodide에 넣는다.
-  - 디자인 "관측 기구": 무대 #1d2436, 패널 차트 종이 #e9edf1, 먹 #1e2a3f, 황동 #a88236, 글꼴 IBM Plex Sans 하나. 화면 문구는 영어.
+  - 디자인 "관측 기구": 무대 #1d2436, 패널 차트 종이 #e9edf1, 먹 #1e2a3f, 황동 #a88236, 글꼴 IBM Plex Sans 하나. 화면 문구는 영어. 페이지 제목은 "Face turning 16-cell" (사용자 결정). 버튼과 도움말에서는 jumbling 대신 blocking / block some grips 라고 쓴다 (사용자 결정, 코드 이름은 그대로).
     다이얼 = 잡은 grip의 블록을 그린 공 + 금색 점 (축 끝점). pole 점/고리, 0~180° 눈금, Stops 표는 패널이 난잡해서 뺐다.
     배치 (사용자 결정, 디자인 점검): 다이얼 (`#dialbox`, "Turn" 제목 + ?)은 사이드바가 아니라 본체 오른쪽 아래에 떠 있고 grip을 잡았을 때만 보인다 (`buildDial`에서 hidden).
     사이드바 = Puzzle (Undo, Reset puzzle, Scramble 둘, 2열) → Grip → View (Reset view만 남김). 1440×900에서 스크롤 없음.
@@ -111,7 +119,7 @@ Claude chat에서 진행한 논의와 구현을 이어받는 노트.
     사용법 설명은 화면에 늘 띄우지 않고 ? 도움말로 (사용자 결정): 본체 왼쪽 아래, Turn/Grip/View 제목 옆. 올리거나 포커스하면 뜬다 (CSS만, aria-describedby).
     패널 도움말은 제목 줄 전체 폭으로 펼친다 (패널 밖으로 잘리지 않게). "Holding grip ++++" 줄은 뺐다 (눌린 grip 버튼이 같은 정보).
     상태 문구도 뺐다 (사용자 결정): 휠 결과 안내 ("Release to turn …", 열리는 grip 수), "N pieces turn with this grip", 막힌 grip 알림.
-    jumbling 여부는 휠의 금색 테두리로만 보인다. 막힌 grip은 스티커를 눌러도 잡지 않는다. 계산 중 안내 줄 ("Finding stops …")도 뺐다: 계산 중에는 마우스 커서만 progress 로 바뀐다.
+    막는 stop 여부는 휠의 금색 테두리로만 보인다. 막힌 grip은 스티커를 눌러도 잡지 않는다. 계산 중 안내 줄 ("Finding stops …")도 뺐다: 계산 중에는 마우스 커서만 progress 로 바뀐다.
   - 본체 = S^3의 stereographic projection. view 좌표 w = +1 (처음엔 cell ++++ 중심)이 원점, 극 w = −1.
     극이 든 색(극에 가장 가까운 grip normal의 orthant)에 지금 들어가 있는 스티커만 숨긴다 (조각 단위로 숨기면 이웃 색까지 빠져 구멍이 남).
     View 패널의 "Cell at the back" 버튼 16개 (cell 이름 ++++ 등, 색 견본에서 바꿈: 숨김 기준은 색이 아니라 위치라서, 섞이면 색 견본이 틀린 정보가 된다).
@@ -132,7 +140,7 @@ Claude chat에서 진행한 논의와 구현을 이어받는 노트.
     측정 (맞춘 상태, 뒤 cell ----): 틈 0 이면 0°에서도 14개 숨김 (뒤 cell 중심 = 스티커 14개가 만나는 점), 틈 1.5° 면 0~1° 에서 0개, 3° 6개, 5° 이상 14개.
     카메라 맞추기의 반지름은 보이는 스티커의 꼭짓점만으로 JS 에서 한 번 계산한다 (`drawnRadius`).
     (이전) 뒤 cell 자리 흐리기 (orthant 꼭짓점 비율 f, alpha 1 − f(1 − 0.08))와 무한점 근접 흐리기 (10°→0, 15°→1 smoothstep)를 썼는데,
-    jumbling 뒤 반투명끼리 겹친 모습이 이상해서 (깊이 먼저 쓰기로 앞 껍질이 뒤를 가림 → 삼각형 정렬로 고쳐도) 버렸다. 그보다 전의 "뒤 cell 색은 어디서나 숨김"은 그 색이 안쪽으로 들어오면 구멍이 생겨서 버렸다.
+    막는 stop 뒤 반투명끼리 겹친 모습이 이상해서 (깊이 먼저 쓰기로 앞 껍질이 뒤를 가림 → 삼각형 정렬로 고쳐도) 버렸다. 그보다 전의 "뒤 cell 색은 어디서나 숨김"은 그 색이 안쪽으로 들어오면 구멍이 생겨서 버렸다.
     GPU: 회전, 투영, normal 은 vertex shader (`onGPU`, 재질의 onBeforeCompile). 꼭짓점마다 처음 4D 좌표 x4, 4D normal n4, (조각, 스티커) 번호를 메시가 바뀔 때만 올리고,
     프레임마다는 조각별 행렬 V4·preview·orient (`pieceTex`)만 보낸다. 색과 불투명도 = `stickerTex`, 숨김과 그룹 = index (바뀔 때만).
     normal: 면이 초평면 n̂·x = d 위에 있으므로 S³ 안의 normal = n̂ − (n̂·x)x, 화면에서는 미분 n' − y n_w (등각이라 정확히 수직). 삼각형 감긴 방향을 여기에 맞춘다 (`faceNormals`).
@@ -189,7 +197,7 @@ Claude chat에서 진행한 논의와 구현을 이어받는 노트.
     (보류) 같은 grip을 잡은 동안 기준 위치 고정 (stop 절대 위치 집합은 그 grip만 돌리는 동안 불변이라 가능): 다른 축 위치로 갈 때
     실제 회전축이 고른 점과 달라 헷갈려서 하지 않기로 함 (사용자 결정). 공의 방향을 본체와 맞추는 것은 아래 방향 맞추기로 다시 시도함.
     축 양 끝점을 점으로 표시 (모양 구분은 없앴다, 각도는 휠에서 보임). 공과 같이 돌고, 뒤쪽 끝점은 흐리고 못 누름, 올리면 커짐.
-    끝점을 누르면 그 자리에 휠: 항목 = 그 축의 stop, 위치 = 그 끝점에서 봤을 때 반시계 θ (−a 끝점이면 360 − θ). jumbling은 금색 테두리.
+    끝점을 누르면 그 자리에 휠: 항목 = 그 축의 stop, 위치 = 그 끝점에서 봤을 때 반시계 θ (−a 끝점이면 360 − θ). 막는 stop은 금색 테두리.
     끌면 가장 가까운 방향의 항목이 골라지고 본체와 다이얼에 미리보기, 놓으면 Python이 exact R 적용, 가운데서 놓으면 취소.
     4D 전용 (Stab(m) = SO(3)). 3D면 축이 m 하나, 5D 이상은 축 + 각도로 표현 안 됨.
   - grip 중심 표시 (사용자 결정, `buildMarks`/`updateMarks`): m̂ 의 stereographic projection 자리에 중립색 점 + 이름.
@@ -204,13 +212,13 @@ Claude chat에서 진행한 논의와 구현을 이어받는 노트.
   - 상태 저장 (사용자 요청, localStorage key `fc16-state-v1:<DATA_FILE>`): 퍼즐 = undo history (`Sim.save_json`/`load_json`, R 은 Fraction 문자열,
     불러올 때 회전 행렬인지 exact 확인 뒤 처음부터 다시 돌림, 10수에 0.16초), 시점 = V4, 카메라 (방향, 중심, 처음 거리에 대한 비), 슬라이더 셋, 색 체크리스트.
     저장 = 바뀐 뒤 0.4초 (rebuild, setState, OrbitControls end) + pagehide/숨김. 불러오기 실패면 버리고 처음 상태. Undo 묶음도 그대로 돌아온다.
-    확인: jumbling 6수 (9/16 열림) 뒤 다시 불러와 같음, Undo 동작, 카메라 방향/거리 같음.
+    확인: 막는 stop 6수 (9/16 열림) 뒤 다시 불러와 같음, Undo 동작, 카메라 방향/거리 같음.
   - Scramble (Puzzle 패널 버튼 둘, 사용자 결정): 둘 다 reset 후 시작, 애니메이션 없이 마지막 상태만 그린다. 누른 버튼 아래 진행 막대 (`--p`), 다시 누르면 멈춤.
-    scramble 묶음은 `Sim.history[0]` (`Sim.scr`) 이고 Undo 로 되돌리지 않는다. 패널 순서: Scramble (한 줄) → Scramble without jumbling (한 줄) → Undo | Reset puzzle.
+    scramble 묶음은 `Sim.history[0]` (`Sim.scr`) 이고 Undo 로 되돌리지 않는다. 패널 순서: Scramble (한 줄) → Scramble without blocking (한 줄) → Undo | Reset puzzle.
     - 모양 보존 회전 200수 (`scramble_plain`, 50수씩 호출): grip m 을 고정하는 부호 붙은 짝수 순열 D P D (D = diag(sign m), A₄ 의 11개).
       배열 전체의 symmetry 라 stop 계산이 필요 없다. 확인: 16 grip 모두에서 이 11개 = solved의 available_turns 중 모양을 보존하는 것 (exact R 집합 일치).
-    - Scramble = 그 뒤 아무 stop 20수 (`scramble_any`: 열린 grip (직전 grip 제외) 하나의 available_turns 중 무작위, jumbling 만 고르지 않음, 사용자 결정).
-      시간: CPython 0.14초 + 1.3초, 브라우저 4.7초. without jumbling 은 0.8초.
+    - Scramble = 그 뒤 아무 stop 20수 (`scramble_any`: 열린 grip (직전 grip 제외) 하나의 available_turns 중 무작위, 막는 stop 만 고르지 않음, 사용자 결정).
+      시간: CPython 0.14초 + 1.3초, 브라우저 4.7초. without blocking 은 0.8초.
     - 관찰: 섞을수록 열린 grip 이 줄어든다 (20수 뒤 7~9개).
   - 초기화 확인 창 (사용자 결정, `confirmLoss`, `<dialog id="confirm">`): Scramble 둘과 Reset puzzle 은 되돌릴 수 없어서 먼저 묻는다.
     돌린 수가 있거나 타이머가 가는 중이고 아직 안 맞췄을 때만. 맞춘 뒤나 scramble 직후 (첫 회전 전) 에는 묻지 않는다. 기본 포커스 = Keep going, Esc = 취소 (잡은 grip 은 유지). 타이머는 창이 떠 있는 동안에도 간다.
@@ -229,7 +237,7 @@ Claude chat에서 진행한 논의와 구현을 이어받는 노트.
   `sixteen_cell_sphere_sq(d2)`: d가 무리수여도 d²가 rational이면 exact (c = 2, 구 반지름² = 1/d², `SpherePiece.r2`). FastSphere/sim은 아직 단위 구만.
 - `exp_sphere16.py` — 구 16-cell의 d별 조각 수와 grip (1,1,1,1)의 stop 수. 인자 d 값들.
 - `exp_sweet.py` — critical d (exact)와 구간별 최소 조각 크기. `Sampler`(S^3 고정 표본, d마다 θ 재사용), `min_size`(inradius, SLSQP로 다듬음).
-- `exp_critical.py` — critical d마다 exact 퍼즐 (조각 수, stop, jumbling 뒤 열림)과 d×0.99, d, d×1.01의 최소 inradius.
+- `exp_critical.py` — critical d마다 exact 퍼즐 (조각 수, stop, 막는 stop 뒤 열림)과 d×0.99, d, d×1.01의 최소 inradius.
 - `sphere_fast.py` — 넓이 판정과 그리기 데이터 (float).
   - `facet_region(v, d, cons, loops)`: 초평면 위 (P ∩ H) ∩ S^3 영역. 다른 cut은 H 안 2-sphere 위의 cap 조건 → 경계 원을 잘라 남은 호들.
     넓이 = ρ² ∮ (X Y' − Y X') / (ρ(ρ+Z)) dt (영역 밖 점 S를 −Z 극으로, (1 − cos θ) dφ의 Stokes, Gauss-Legendre 12점).
@@ -249,7 +257,15 @@ Claude chat에서 진행한 논의와 구현을 이어받는 노트.
   - solved = 회전 G 하나가 있어서 지금 겉모습 = G · (처음 겉모습). 같은 겉모습의 1색 조각끼리 바뀐 것도 solved (전의 `FastSphere.is_solved` 는 orient 가 전부 identity 여야 했다).
     G = 4색 조각 하나의 orient (색 조합 24개가 모두 다르고, 겉모습을 보존하는 16-cell rotation 이 identity 뿐). 비교는 Fraction 으로 exact, 한 번에 약 5ms.
   - 확인: 전체 회전 192개 모두 solved, 같은 겉모습 조각 교환 50개 solved, 한 조각만 다른 반례 297개와 solved 에서 한 수 184개는 not solved.
-  - 도달 가능성 (모양 보존 회전만, randomized Schreier-Sims): 전체 회전 192개 중 96개는 도달함이 확실. 나머지 96개는 같은 겉모습 조각 둘을 바꾸는 것까지 허용해도 안 나옴 (위수가 무작위 하한이라 불가능의 증명은 아님). jumbling 을 거치는 경우는 확인 안 함.
+  - 도달 가능성 (모양 보존 회전만, randomized Schreier-Sims): 전체 회전 192개 중 96개는 도달함이 확실. 나머지 96개는 같은 겉모습 조각 둘을 바꾸는 것까지 허용해도 안 나옴 (위수가 무작위 하한이라 불가능의 증명은 아님). 막는 stop 을 거치는 경우는 확인 안 함.
+- `classify.py` — 법선만으로 doctrinaire / bandaged / jumbling 판정 (구 모델, 차원 무관, exact, 수는 Q(√k)). `python classify.py [이름 일부]`, `list`. 직접 넣기: `classify(N)` (법선 길이가 모두 같고 깊이 d 공통).
+  - 조각을 만들지 않는다: cut u가 cap v에 켜짐 ⇔ cos(u, v) > 2d² − 1, R 뒤 u가 열림 ⇔ R⁻¹u도 cut. d 구간마다 한 번 판정.
+  - G_v = v의 rigid stop들이 만드는 group. G_v가 무한하면 jumbling, 유한하면 G_v로 옮긴 cut을 모두 추가하고 반복 (사용자 결정: 곱까지 추가, 추가한 것은 cut일 뿐 grip이 아님).
+    3D는 SO(2)가 commutative라 R 하나씩만 봐도 되지만, 4D부터는 finite order끼리의 곱이 infinite order일 수 있다.
+  - 위수: characteristic polynomial 계수가 algebraic integer ⇔ finite order (Kronecker). G_v 계산은 항상 끝난다 (Burnside-Schur).
+  - jumbling은 한 cap 안의 원래 cut만으로 판정한다. 초평면 전체로 한 closure가 끝나지 않으면 "undecided" (실제로 필요한 cut은 초평면의 일부라서).
+  - 검증: 기존 조각 모델의 `available_turns`와 R 집합 일치 (Helicopter 5개, rectified tesseract의 dual d = 0.433 에서 263개, truncated 16-cell의 dual d = 0.447 에서 439개).
+- `exp_doctrinaire.py` — 구 16-cell이 bandaged 24-cell 퍼즐이라는 exact 확인 (normal 닫힘, split한 퍼즐의 stop, 조각이 갈라지는 수).
 - `exp_colors.py` — 16색 고르기와 cell 배치 (사용자 요청: 비슷한 색이 너무 많았음). 결과는 `web/palettes.json` (cell 순서), 화면에서 `?pal=1|2|3`로 비교.
   - 색 거리: OKLab. Lambert 음영은 linear RGB × k 라 OKLab 벡터 전체가 k^(1/3) 배 → 거리 = 선분 {s v_i}, {s v_j} (s ∈ [0.45^(1/3), 1]) 사이 최솟값
     ("그림자 진 밝은 색 vs 빛 받은 어두운 색"). 후보 = sRGB 격자 (L 0.62~0.9, chroma 상한), max-min (greedy + 교체), 흰색 #f2f2ee 고정 (사용자 요청).
@@ -261,60 +277,75 @@ Claude chat에서 진행한 논의와 구현을 이어받는 노트.
   - 결과 (가장 비슷한 두 색 / 같은 조각 색 최소): 이전 0.029 / 0.029, 후보 1 (채도 제한 없음) 0.089 / 0.093, 후보 2 (chroma <= 0.17) 0.075 / 0.079, 후보 3 (<= 0.13) 0.052 / 0.065.
     **후보 2로 결정** (사용자). 흰색이 ++++ 에 오도록 마지막 부호를 뒤집는 대칭을 적용 (부호 거리 관계 그대로) → `app.js` `PALETTE`.
 - `exp_bfs16.py` — 16-cell shape state BFS. 조각 기하 집합을 key로 묶고 (움직임은 기하에만 의존), state마다 열린 grip 수와 grip별 움직임 수를 센다. 인자 `[max_depth] [depth 분자] [depth 분모]`.
-- `exp_turns.py` — `available_turns` 검증: Helicopter Cube, 16-cell (solved와 90° jumbling 한 번 뒤). 인자 `[depth 분자] [depth 분모]` (기본 1/3).
+- `exp_turns.py` — `available_turns` 검증: Helicopter Cube, 16-cell (solved와 90° 막는 stop 한 번 뒤). 인자 `[depth 분자] [depth 분모]` (기본 1/3).
 
 ## 지금까지의 결과
 - **Helicopter Cube** (exact): θ = ±70.53° (cos 1/3), ±109.47° (cos -1/3)에서 인접 모서리 2개가 새로 열린다. 알려진 값과 일치하므로 판정 방법이 검증됨.
 - **3^4** (exact): θ 회전 + grid 움직임 1개의 범위에서 grid가 아닌 jumbling 없음. 후보 탐색에서도 rigid jumbling 없음.
-- **후보 탐색** (float, depth 0.9~0):
-  - 3D face-turning: 정이십면체만 jumbling (44.48°, 75.52°(cos 1/4), 164.48°).
+- **후보 탐색** (float, depth 0.9~0. 여기의 후보는 막는 stop 후보이고, jumbling인지 bandage인지는 따로 판정해야 한다):
+  - 3D face-turning: 정이십면체만 후보가 있다 (44.48°, 75.52°(cos 1/4), 164.48°). 셋 다 위수가 무한하다 (exact, `classify.py`).
   - 4D: 5-cell, tesseract, 24-cell은 없음. 16-cell은 90°/180°. 120-cell은 후보 300~1260개.
     600-cell은 폭발적이다 (깊이 0.95에서 4020개, 0.9에서 22404개).
 - **16-cell** (exact, depth 9/10, 조각 593개): n = (1,1,1,1) cell을 (1,1,-1,-1) 축으로 90° 돌리면 cos 0인 grip 6개가 모두 열린다
-  (generic 각도에서는 축 방향 2개만 열림). 정사면체 cell이라 shape-shifting jumbling이다.
+  (generic 각도에서는 축 방향 2개만 열림). 정사면체 cell이라 모양이 바뀐다 (shape-shifting). jumbling이 아니라 bandage다 (아래 구 16-cell).
 - **`available_turns` 검증** (exact): Helicopter Cube (1,1,0) grip의 solved rigid stop = 180°, cos ±1/3 (±70.53°, ±109.47°) 5개. 알려진 값과 일치.
   모든 결과를 `turned` + `open_grips`로 교차검증했다 (R orthogonal, det 1, 열린 grip 목록 일치).
 - **16-cell d=1/3** (exact, 조각 609개, 실제 퍼즐 후보):
   - solved에서 열린 grip마다 움직임 23개 = 정사면체 cell을 담는 정육면체의 rotation group O (24개)에서 identity를 뺀 것.
     A₄ 11개 (꼭짓점축 120° 8개, 모서리 중점축 180° 3개)는 symmetry 회전이라 grip 16개가 다 열린 채로 남는다.
-    나머지 12개 (모서리 중점축 90°/270° 6개, 모서리 방향축 180° 6개)는 jumbling이고 grip 8개만 열린다 (cos ±1/2 grip이 닫힘).
-    모서리 방향축 180° jumbling은 이번에 새로 찾았다.
-  - 90° jumbling 한 번 뒤: 열린 grip 8개 모두 다시 움직임 23개 (같은 O 구조).
-  - BFS (`exp_bfs16.py`, shape state, 대칭으로 묶지 않음): depth 1 shape state 16개 (grip마다 jumbling 12개가 모두 같은 모양), 모두 열린 grip 8개 × 23개.
+    나머지 12개 (모서리 중점축 90°/270° 6개, 모서리 방향축 180° 6개)는 막는 stop이고 grip 8개만 열린다 (cos ±1/2 grip이 닫힘).
+    모서리 방향축 180° 막는 stop은 이번에 새로 찾았다.
+  - 90° 막는 stop 한 번 뒤: 열린 grip 8개 모두 다시 움직임 23개 (같은 O 구조).
+  - BFS (`exp_bfs16.py`, shape state, 대칭으로 묶지 않음): depth 1 shape state 16개 (grip마다 막는 stop 12개가 모두 같은 모양), 모두 열린 grip 8개 × 23개.
     depth 2 새 shape state 1016개에서 중단 (state당 10~15초라 너무 느림). 다시 돌린다면 16-cell rotation 192개로 묶어야 한다.
-  - "모든 상태에서 23개"는 확인하지 않았다. 시뮬레이터는 클릭할 때 `available_turns`를 계산하면 되므로(grip당 약 0.1초) 이 확인이 필요하지 않다.
+  - "모든 상태에서 23개"는 확인하지 않았다 (많아야 23개인 것은 아래 bandaged 24-cell 항목). 시뮬레이터는 클릭할 때 `available_turns`를 계산하면 되므로(grip당 약 0.1초) 이 확인이 필요하지 않다.
 
 - **구 16-cell** (exact, `exp_sphere16.py`): grip m 기준 다른 grip은 cos 1/2 (4개, m^⊥에서 정사면체 A), cos 0 (6개, 정팔면체), cos -1/2 (4개, 정사면체 B).
   cap 각반지름 α (cos α = d)에서 grip u의 cut이 m의 cap에 들어오려면 2α > ∠(m, u). 같은 level끼리만 맞물리므로 stop 후보는 O 안에 있다.
-  O \ A₄는 정팔면체를 보존하고 A, B를 맞바꾼다 → 그게 jumbling.
+  O \ A₄는 정팔면체를 보존하고 A, B를 맞바꾼다 → 그게 막는 stop.
   | d | 조각 | stop | |
   |---|---|---|---|
   | 9/10 | 17 | 0 | d > √3/2: cap 안에 다른 cut 없음 |
   | 4/5 | 49 | 11 | √2/2 < d < √3/2: A₄만, 전부 16 열림 |
-  | 3/5 | 169 | 23 | 1/2 < d < √2/2: jumbling 12개, 뒤에 12 열림 (cos 1/2만 막힘) |
-  | 2/5, 1/3 | 592 | 23 | d < 1/2: jumbling 뒤 8 열림 |
-  교차검증: 조각 수 = S^3 float 샘플링(30만 점)으로 센 cell 수. jumbling 한 번 뒤 열린 grip마다 다시 23개, `turned`+`open_grips`와 불일치 0.
+  | 3/5 | 169 | 23 | 1/2 < d < √2/2: 막는 stop 12개, 뒤에 12 열림 (cos 1/2만 막힘) |
+  | 2/5, 1/3 | 592 | 23 | d < 1/2: 막는 stop 뒤 8 열림 |
+  교차검증: 조각 수 = S^3 float 샘플링(30만 점)으로 센 cell 수. 막는 stop 한 번 뒤 열린 grip마다 다시 23개, `turned`+`open_grips`와 불일치 0.
+- **구 16-cell은 jumbling이 아니라 bandaged 24-cell 퍼즐이다** (exact, `exp_doctrinaire.py`, 약 13초).
+  - 이유: 막는 stop (O \ A₄)은 m 둘레의 cos 1/2 정사면체 A를 반대쪽 정사면체로 보내고, 그 normal은 좌표축 방향 ±2e_i다.
+    grip normal을 모든 stop으로 돌려 모으면 (±1)^4 16개 + ±2e_i 8개 = 24-cell의 꼭짓점 24개에서 닫힌다 (|m|이 모두 2라 c = 2d도 같다).
+    이때 m의 이웃은 정육면체 (cos ±1/2)와 정팔면체 (cos 0)라 O 전체에 invariant하다. 이 논증은 d와 무관하다.
+  - 확인 (d = 1/2): 24개 cut으로 자르면 조각 216 → 648개. 모든 grip의 stop 552개 (24 × 23)가 cut 24개를 보존하고, 대표 grip의 stop 23개 뒤에 24개 grip이 모두 열려 있다.
+    원래 조각이 갈라지는 수 (들어 있는 grip 수 기준): 2개 → 7 (32개), 3개 → 3 (96개), 4개 → 3 (4색 24개) 또는 1 (64개).
+    d = 1/2에서는 grip 16개의 cap이 S^3를 덮으므로 cap마다 split한 것과 전체를 자른 것이 같다. 최소 inradius는 약 5°로 비슷하다 (float 표본).
+  - 결과: 어떤 상태에서도 `orient`는 24-cell의 rotation group (576개) 안에 있어 상태가 유한하고, grip당 stop은 많아야 23개다
+    (독립인 normal 두 개의 대응은 24쌍이고 O가 그 위에 simply transitive하다). "24-cell은 막는 stop 후보 없음"과도 맞다.
+- **regular와 Catalan의 판정** (exact, `classify.py`, 구 모델, 모든 grip의 깊이가 같음). 이름은 퍼즐 (facet-turning) 기준:
+  - doctrinaire (모든 깊이): 정사면체, 정육면체, 정팔면체, 정십이면체, 5-cell, tesseract, 24-cell.
+  - 16-cell: √2/2 <= d < √3/2 doctrinaire, d < √2/2 bandaged (cut 24개).
+  - 정이십면체: d < √(2/3) = 0.8165 jumbling (cos (3√5 − 1)/8 = 44.48° 등 무한 위수 stop 6개, 전의 float 후보와 일치), 그 위는 doctrinaire.
+  - 120-cell: d < √3/2 jumbling, 그 위 (< 0.9511) 는 doctrinaire. 600-cell: d < 0.9758 jumbling, 그 위 (< 0.9908) 는 doctrinaire.
+  - regular가 아닌 Catalan (mirror group으로 만드는 3D, 4D 전부): 맞물리는 cut이 생기는 순간부터 모두 jumbling.
+    안 한 것: snub 계열 (3D 둘, snub 24-cell), grand antiprism, prism/duoprism의 dual, 깊이가 grip마다 다른 경우.
 - **d sweet spot (구 16-cell):** 배열의 조합 구조는 grip 초평면들의 교집합 flat이 S^3에 접할 때만 바뀐다.
   c가 모두 2d라 flat 거리가 d에 비례하므로 critical d = 1/δ_F, d²는 rational. 0 < d < 1에서 7개:
   √3/2 (flat 차원 2), √2/2 (1, 2), √3/3 (1), 1/2 (0, 1, 2), √10/10 (1), √3/6 (0), √7/14 (0).
   크기 척도 = inradius (조각 안에 들어가는 가장 큰 구면 cap의 각반지름).
   - 차원 0 flat (4개 이상의 cut 구면이 한 점에서 만남)이 있는 critical d는 **양쪽 모두** 그 근처에서 작은 조각이 생기고 (4평면이 작은 사면체를 만듦),
     critical d에서만 사라진다 → 고립된 sweet spot. 차원 1, 2만 있는 것은 한쪽에서만 작은 조각이 생겨 그냥 구간 끝이다.
-  | d | 조각 | jumbling 뒤 열림 | 최소 inradius (d×0.99 / d / d×1.01) | 스티커 |
+  | d | 조각 | 막는 stop 뒤 열림 | 최소 inradius (d×0.99 / d / d×1.01) | 스티커 |
   |---|---|---|---|---|
   | 1/2 | 216 | 12 | 0.32° / 5.26° / 0.33° | 5.26° |
   | √3/6 | 560 | 8 | 0.13° / 1.66° / 0.13° | 1.66° |
   | √7/14 | 720 | 8 | 0.11° / 4.17° / 0.11° | 3.85° |
-  **d = 1/2로 결정** (조각 크기 우선; 막히는 grip 수는 취향 문제로 봄. jumbling 뒤 cos 1/2 grip 4개만 막힘). 시뮬레이터 데이터 `web/sphere_1_2.json`
-  (조각 216, 스티커 320, 1.1MB, 1.8초). 넓이 판정 vs exact: d = 1/2, 3/5, 1/3 각 27건 불일치 0. 브라우저에서 90° jumbling 뒤 12/16 열림 확인.
+  **d = 1/2로 결정** (조각 크기 우선; 막히는 grip 수는 취향 문제로 봄. 막는 stop 뒤 cos 1/2 grip 4개만 막힘). 시뮬레이터 데이터 `web/sphere_1_2.json`
+  (조각 216, 스티커 320, 1.1MB, 1.8초). 넓이 판정 vs exact: d = 1/2, 3/5, 1/3 각 27건 불일치 0. 브라우저에서 90° 막는 stop 뒤 12/16 열림 확인.
   비교: d = 1/3 (이전 시뮬레이터)은 592개, 최소 inradius 2.08°. 1/2에서는 120° 떨어진 grip의 cap이 서로 접한다 (차원 2 flat도 같이 있음, 접점에 cusp).
-  속도: 퍼즐 생성 0.2~0.4초, grip 하나의 stop 계산 0.2~0.6초 (solved). jumbling 뒤에는 grip당 1~3초 (검증 포함 시간이라 실제는 더 짧음).
+  속도: 퍼즐 생성 0.2~0.4초, grip 하나의 stop 계산 0.2~0.6초 (solved). 막는 stop 뒤에는 grip당 1~3초 (검증 포함 시간이라 실제는 더 짧음).
 
 ## 알려진 한계 / 할 일
 - `jumble_candidates.py`의 d filter는 돌리기 전 영역 S 기준이다. shape-shifting이 있으면 돌린 후 영역 R(S)가 중요하다
   (16-cell에서 cos -1/2 grip이 예상과 달리 열린 이유). 후보를 놓치지는 않지만 "맞물리는 cut 개수"가 부정확할 수 있다.
 - 후보 개수는 cell symmetry로 동치인 것을 중복으로 센다. 양쪽 symmetry로 묶어서 정리해야 한다.
-- 120-cell, 600-cell 후보의 exact 검증 (120-cell은 Q(√5) 계산이 필요해서 sympy 경로나 QQ(√5) field가 필요).
 - 1024×768에서는 다이얼이 퍼즐 오른쪽 아래를 꽤 가린다.
 - 다중 symbolic 각도(slack 누적)는 1차원 decomposition으로는 안 된다. Gröbner basis 등이 필요.
 

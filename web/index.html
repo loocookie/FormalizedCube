@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>16-cell jumbling puzzle</title>
+<title>Face turning 16-cell</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
@@ -208,10 +208,10 @@
 
   <aside>
     <section aria-labelledby="h-puzzle">
-      <h2 id="h-puzzle">Puzzle <span class="help"><button type="button" class="q" aria-label="Help" aria-describedby="t-puzzle">?</button><span role="tooltip" id="t-puzzle" class="tip">Both scrambles start from the solved puzzle. Scramble makes 200 turns that keep the shape, then 20 random turns that may jumble it; Scramble without jumbling makes only the first part. The timer starts with your first turn and stops when the puzzle is solved. Turns of the same grip in a row count as one, and Undo takes a turn back.</span></span></h2>
+      <h2 id="h-puzzle">Puzzle <span class="help"><button type="button" class="q" aria-label="Help" aria-describedby="t-puzzle">?</button><span role="tooltip" id="t-puzzle" class="tip">Both scrambles start from the solved puzzle. Scramble makes 200 turns that keep the shape, then 20 random turns that may block some grips; Scramble without blocking makes only the first part. The timer starts with your first turn and stops when the puzzle is solved. Turns of the same grip in a row count as one, and Undo takes a turn back.</span></span></h2>
       <div class="actions stack">
         <button id="scr-jumble">Scramble</button>
-        <button id="scr-plain">Scramble without jumbling</button>
+        <button id="scr-plain">Scramble without blocking</button>
         <div class="actions two">
           <button id="undo">Undo</button>
           <button id="reset">Reset puzzle</button>
