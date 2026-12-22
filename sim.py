@@ -79,6 +79,10 @@ class Sim:
         self._init_looks(data["render"])
         mats = [[[self.num(t) for t in r] for r in R] for R in data["symmetry"]["mats"]]
         self._plain = [[mats[i] for i in row] for row in data["symmetry"]["plain"]]     # grip 별 모양 보존 stop
+        L = data.get("loops")                                                           # 쪼갠 짝을 떼어 놓는 수순 (build_puzzle.find_loops)
+        mats = [[[self.num(t) for t in r] for r in R] for R in L["mats"]] if L else []
+        self._loops = [[(g, mats[i]) for g, i in seq] for seq in L["seqs"]] if L else []
+        self._rots = [[[self.num(t) for t in r] for r in R] for R in L["rotations"]] if L else []
 
     @classmethod
     def from_json(cls, text):
@@ -234,12 +238,28 @@ class Sim:
 
     def scramble_plain(self, k, prev=-1):
         """모양 보존 회전 k 수. 마지막 grip 을 돌려준다."""
-        able = [u for u, Rs in enumerate(self._plain) if Rs]
+        able, seq = [u for u, Rs in enumerate(self._plain) if Rs], []
         for _ in range(k if able else 0):
             g = random.choice([u for u in able if u != prev] or able)
-            self._push(g, random.choice(self._plain[g]))
+            seq.append((g, random.choice(self._plain[g])))
             prev = g
+        self.F.turn_all(seq)
+        self.history[-1] += seq
         return prev
+
+    def scramble_loops(self, k):
+        """맞춘 모양으로 돌아오는 수순 (퍼즐 파일의 loops) k 번. 매번 무작위 전체 회전으로 옮기고, 반은 거꾸로 돌린다.
+        수순이 끝날 때마다 모양이 맞춘 모양이라 (가능한 stop 은 모양에만 달려 있음) stop 계산 없이 이어 붙일 수 있다.
+        아무 stop 만으로는 원래 모양으로 거의 안 돌아와서 쪼갠 조각들이 붙어 다닌다."""
+        at = {tuple(q): u for u, q in enumerate(self.F.gpole)}
+        for _ in range(k if self._loops else 0):
+            seq, G = random.choice(self._loops), random.choice(self._rots)
+            if random.random() < 0.5:
+                seq = [(g, transpose(R)) for g, R in reversed(seq)]
+            Gt = transpose(G)
+            seq = [(at[tuple(sum(a * b for a, b in zip(row, self.F.gpole[g])) for row in G)], matmul(matmul(G, R), Gt)) for g, R in seq]
+            self.F.turn_all(seq)
+            self.history[-1] += seq
 
     def scramble_any(self, prev=-1):
         """열린 grip 의 아무 stop 한 수. 돌린 grip (없으면 -1)."""
@@ -293,9 +313,7 @@ class Sim:
                 if not (0 <= g < len(self.F.grips)) or matmul(transpose(R), R) != [[int(i == j) for j in range(D)] for i in range(D)]:
                     raise ValueError("bad saved turn")
         self.reset()
-        for grp in hist:
-            for g, R in grp:
-                self.F.turn(g, R)
+        self.F.turn_all([t for grp in hist for t in grp])
         scr = bool(d.get("scr")) and bool(hist) and bool(hist[0])
         self.history = hist[:1] + [grp for grp in hist[1:] if grp] if scr else [grp for grp in hist if grp]
         self.scr = scr

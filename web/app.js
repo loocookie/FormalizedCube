@@ -1146,11 +1146,12 @@ async function simple(expr, label) {
 $('undo').onclick = () => simple('S_.undo()', 'Undoing');
 
 // ---------------------------------------------------------------------------
-// Scramble (사용자 결정): 맞춘 상태에서 시작해 모양 보존 회전 SCRAMBLE_N 수, Scramble 이면 이어서 아무 stop SCRAMBLE_M 수.
+// Scramble (사용자 결정): 맞춘 상태에서 시작해 모양 보존 회전 SCRAMBLE_N 수. Scramble 이면 이어서, 쪼갠 조각이 있는 퍼즐 (파일의 loops) 은
+// 모양이 돌아오는 수순 SCRAMBLE_L 번 (쪼갠 짝을 떼어 놓는다), 끝으로 아무 stop SCRAMBLE_M 수. without blocking 은 첫 부분만 (사용자 결정).
 // 애니메이션 없이 마지막 상태만 그린다. 계산하는 동안 누른 버튼에 진행 막대 (--p), 다시 누르면 멈춤 (거기까지 섞인 상태).
 // scramble 묶음은 Undo 로 되돌리지 않는다 (Sim.scr). 끝나면 타이머 ready.
 // ---------------------------------------------------------------------------
-const SCRAMBLE_N = 200, SCRAMBLE_M = 20, PLAIN_BATCH = 50;
+const SCRAMBLE_N = 200, SCRAMBLE_L = 100, SCRAMBLE_M = 20, PLAIN_BATCH = 50, LOOP_BATCH = 5;
 let scrambling = null;           // {btn, label, stop}
 function scrambleButtons() {
   for (const id of ['scr-plain', 'scr-jumble']) $(id).disabled = !!scrambling && scrambling.btn !== $(id);
@@ -1161,7 +1162,7 @@ const pause = () => new Promise((r) => setTimeout(r, 16));   // 진행 막대가
 async function scramble(btn, jumble) {
   if (scrambling) { scrambling.stop = true; return; }
   if (!G.blocking) jumble = false;               // 막는 stop 이 없으면 모양 보존 회전만 (stop 계산이 필요 없어 빠르다)
-  const nPlain = G.plain ? SCRAMBLE_N : 0;
+  const nPlain = G.plain ? SCRAMBLE_N : 0, nLoop = jumble && G.loops ? SCRAMBLE_L : 0;
   if (busy || animating) return;
   if (sel) { sel = null; movingSet = new Set(); preview = null; hoverGrip = null; hoverSet = null; buildDial(); }
   scrambling = { btn, label: btn.textContent, stop: false };
@@ -1171,7 +1172,7 @@ async function scramble(btn, jumble) {
   busy = true;
   scrambleButtons();
   document.body.style.cursor = 'progress';
-  const total = nPlain + (jumble ? SCRAMBLE_M : 0);
+  const total = nPlain + nLoop + (jumble ? SCRAMBLE_M : 0);
   let done = 0, prev = -1;
   try {
     call('S_.scramble_start() or "null"');
@@ -1179,6 +1180,12 @@ async function scramble(btn, jumble) {
       const k = Math.min(PLAIN_BATCH, nPlain - done);
       prev = call(`S_.scramble_plain(${k}, ${prev})`);
       done += k;
+      btn.style.setProperty('--p', done / total);
+      await pause();
+    }
+    for (let j = 0; j < nLoop && !scrambling.stop; j += LOOP_BATCH) {
+      call(`S_.scramble_loops(${LOOP_BATCH}) or "null"`);
+      done += LOOP_BATCH;
       btn.style.setProperty('--p', done / total);
       await pause();
     }
@@ -1407,7 +1414,8 @@ function fitPageToPuzzle() {
   document.documentElement.style.setProperty('--grip-track', G.grips.some((g) => /^[+-]+$/.test(g.name)) ? '0.12em' : '0');
   const two = G.blocking && G.plain;             // scramble 이 두 가지로 갈리는 퍼즐
   $('scr-plain').hidden = !two;
-  const what = two ? 'Both scrambles start from the solved puzzle. Scramble makes 200 turns that keep the shape, then 20 random turns that may block some grips; Scramble without blocking makes only the first part.'
+  const what = two ? 'Both scrambles start from the solved puzzle. Scramble makes 200 turns that keep the shape, ' + (G.loops ? 'then 100 short sequences that pull the split pieces apart and return to the same shape, ' : '')
+    + 'then 20 random turns that may block some grips; Scramble without blocking makes only the first part.'
     : G.blocking ? 'Scramble starts from the solved puzzle and makes 20 random turns that may block some grips.'
       : 'Scramble starts from the solved puzzle and makes 200 random turns.';
   $('scr-help').textContent = what;
@@ -1456,7 +1464,7 @@ async function boot() {
     $('loading').textContent = 'Loading the puzzle';
   }
   G = { stickers: data.render.stickers, grips: data.render.grips, pieces: data.render.pieces, title: data.title,
-    blocking: data.blocking, plain: data.symmetry.plain.some((t) => t.length) };
+    blocking: data.blocking, loops: !!data.loops, plain: data.symmetry.plain.some((t) => t.length) };
   V4 = frontView(G.grips[0].m);
   fitPageToPuzzle();
   setSliders(data.render.sliders);

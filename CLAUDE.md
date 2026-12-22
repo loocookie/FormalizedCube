@@ -96,6 +96,11 @@ Claude chat에서 진행한 논의와 구현을 이어받는 노트.
   - 정의: `normals`, `d` (cap 각반지름의 cos), `d2` (= d², "1/12" → d = √3/6), `c` (m·x >= c) 중 하나 필수. 값 하나 또는 grip 별 목록. `colors`, `names`, `title` 선택.
     이름이 없으면 1~n, 색이 없으면 `auto_colors` (exp_colors 의 거리로 서로 먼 n 색, 같은 조각에 나오는 색끼리 멀게, 첫 grip 은 흰색).
     특수한 좌표 목록은 만들어 두지 않고 모두 입력받는다 (사용자 결정).
+  - `splits` (선택): 조각을 더 쪼개기 `[{piece: [grip 이름들], normal, d}]`. piece = 정확히 그 grip 들에만 든 조각, 그 조각만 이 초평면으로 자른다. 배치의 rotation 으로 옮긴 것도 모두 자름 (`split_pieces`).
+    grip 이 늘지 않는다.
+  - `loops` (splits 가 있으면 만들 때 자동, `find_loops`): 맞춘 모양으로 돌아오면서 쪼갠 짝의 상대 위치를 바꾸는 수순. 모양의 BFS 에서 같은 모양에 두 길로 닿으면 하나 가고 하나 거꾸로.
+    가능한 stop 은 모양에만 달려 있어서, 모양이 맞춘 모양이면 언제든 stop 계산 없이 이어 붙일 수 있다 (전체 회전으로 옮긴 것, 거꾸로 한 것도). 저장 전에 exact 로 다시 돌려 확인.
+    쪼갠 짝의 종류가 모두 떨어지고 합동인 조각끼리 모두 자리를 바꿀 수 있으면 멈춘다.
   - 무리수 깊이: c_i = d_i|m_i| 가 무리수면 구를 키운다 (반지름² r2 = 1/c_0², 법선끼리 c 의 비는 rational 이어야 함). `FastSphere.r2`, 넓이와 화면 데이터는 단위 구 기준.
     확인: 16-cell √3/6 (560), √7/14 (720), 24-cell √2/4 (2304), 법선 길이가 다른 16-cell d2 = 1/4 (216) 에서 넓이 판정 vs exact 566 상태 불일치 0. 기존 두 파일은 완전히 같음.
   - 색 영역: 점 x 의 색 = (m·x)/c 가 최대인 grip (다면체 {m·x <= c} 의 radial projection, 깊이가 같으면 Voronoi, 벽은 늘 rational).
@@ -262,6 +267,8 @@ Claude chat에서 진행한 논의와 구현을 이어받는 노트.
     scramble 묶음은 `Sim.history[0]` (`Sim.scr`) 이고 Undo 로 되돌리지 않는다. 패널 순서: Scramble (한 줄) → Scramble without blocking (한 줄) → Undo | Reset puzzle.
     - 모양 보존 회전 200수 (`scramble_plain`, 50수씩 호출): 퍼즐 파일의 `symmetry`. 16-cell 에서는 부호 붙은 짝수 순열 D P D (D = diag(sign m), A₄ 의 11개).
       배열 전체의 symmetry 라 stop 계산이 필요 없다. 확인: 16 grip 모두에서 이 11개 = solved의 available_turns 중 모양을 보존하는 것 (exact R 집합 일치).
+    - 쪼갠 조각이 있는 퍼즐 (파일의 `loops`) 은 Scramble 만 그 뒤에 모양이 돌아오는 수순 100번 (`scramble_loops`). without blocking 은 모양 보존 회전만이라 쪼갠 짝이 안 떨어진다 (사용자 결정).
+      여러 수를 한꺼번에 돌릴 때는 `FastSphere.turn_all` (6수씩 합성을 먼저 구함, 하나씩 돌린 것과 orient 완전히 같음, 약 3배 빠름).
     - Scramble = 그 뒤 아무 stop 20수 (`scramble_any`: 열린 grip (직전 grip 제외) 하나의 available_turns 중 무작위, 막는 stop 만 고르지 않음, 사용자 결정).
       시간: CPython 0.14초 + 1.3초, 브라우저 4.7초. without blocking 은 0.8초.
     - 관찰: 섞을수록 열린 grip 이 줄어든다 (20수 뒤 7~9개).
@@ -396,6 +403,16 @@ Claude chat에서 진행한 논의와 구현을 이어받는 노트.
   섞으면 열린 grip 이 3~4개로 준다. 열려 있지만 stop 이 없는 grip 도 나온다 (다이얼에 점이 없음).
   확인: 넓이 판정 vs exact 164 상태 (열린 grip), 36번 (stop 집합 전체) 불일치 0. 200 + 20수 섞고 거꾸로 돌려 solved, 저장/불러오기/Undo 같음. Scramble 은 브라우저에서 6~8초.
   후보 검사를 float cross product 로 먼저 하게 바꿔서 이 퍼즐의 stop 계산이 약 2배 빨라졌다 (이전 코드와 16-cell 514, 24-cell 257, 이 퍼즐 99번 비교, 다름 0).
+- **rectified 5-cell dual, split** (사용자 제안, `puzzles/rectified-5-cell-dual-split.json`): 위 퍼즐의 3색 조각만 쪼갠 것. 2색과 1색은 안 쪼갠다 (사용자 결정).
+  4면 3색 20개 → 사면체 + 삼각기둥, 3면 3색 10개 → 사면체 2 + 삼각기둥. 4면 4색 5개는 그대로. 조각 75 → 115, 스티커 300.
+  새 사면체는 4면 4색 조각과 합동 (안쪽 normal 끼리 cos 1/6). 자르는 평면 = solved 에서 stop 뒤 이웃 grip 의 cut 이 오는 자리.
+  막힘은 거의 그대로다: 1~8수 무작위 상태에서 막힌 grip 4970번 중 이 split 으로 열리는 것 20번 (float 표본). 나머지는 2색이나 1색 조각에도 걸린다. 여전히 jumbling.
+  확인: 넓이 판정 vs exact 143 상태, stop 집합 11번 불일치 0. 섞고 거꾸로 돌려 solved, 저장/불러오기 같음, meshBad 0. 사용자가 그림에 그린 선과 같은 자리인 것을 같은 상태, 같은 시점에서 확인.
+  - 쪼갠 짝은 두 종류 (A = 4면 3색의 사면체 + 기둥, B = 3면 3색의 사면체 2 + 기둥) 모두 떨어진다. 사면체 45개 (A 20 + B 20 + 4면 4색 5) 끼리, 기둥 30개끼리 자리를 바꾼다.
+    저장된 수순 8개 (5수 2개, 6수 6개) 와 전체 회전으로 옮긴 것이 만드는 group 은 두 종류 모두 적어도 자리의 even permutation 전체 (사면체는 S45, orientation 은 안 셈).
+  - 아무 stop 이나 고르는 scramble 로는 쪼갠 짝이 16~40수에 약 5% 만 떨어졌다. 그래서 (사용자 결정) loops 를 쓴다: 100번이면 95% 안팎이 떨어지고 grip 은 다 열려 있다.
+  - 3D 의 비슷한 구조 (구 모델, 프로젝트에 파일 없음): Crazy Comet (= Curvy Copter Plus) 의 petal → 꼭짓점과 합동인 삼각형 + 나머지, 면회전 triakis tetrahedron 의 얕은 깊이 (0.6742 < d < 0.8704, 2색 18개 = 한쪽 끝 12 + 양쪽 끝 6).
+    셋 다 모양이 돌아오면서 짝이 떨어지는 수순이 있다 (Comet 4수, triakis 4수 commutator, 이 퍼즐 5수, exact). Comet 은 도달하는 모양이 560가지 (전체 회전으로 묶음, float) 로 끝나고 나머지 둘은 계속 늘어난다.
 
 ## 알려진 한계 / 할 일
 - `jumble_candidates.py`의 d filter는 돌리기 전 영역 S 기준이다. shape-shifting이 있으면 돌린 후 영역 R(S)가 중요하다

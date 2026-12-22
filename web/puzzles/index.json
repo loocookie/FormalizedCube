@@ -10,5 +10,9 @@
  {
   "id": "rectified-5-cell-dual",
   "title": "Face turning rectified 5-cell dual"
+ },
+ {
+  "id": "rectified-5-cell-dual-split",
+  "title": "Face turning rectified 5-cell dual, split"
  }
 ]

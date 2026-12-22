@@ -356,7 +356,7 @@ class FastSphere:
         self.gpolef = np.array([[float(t) for t in q] for q in self.gpole])
         self.garea = np.array([4 * math.pi * (1 - 1 / float(dot(q, q) * self.r2)) for q in self.gpole])
         self.N = len(anchors)
-        self.orient = [identity(self.D) for _ in range(self.N)]
+        self.orient = [identity(self.D)] * self.N
         self.O = np.repeat(np.eye(self.D)[None], self.N, axis=0)
         self.anchor0 = np.array(anchors, dtype=float)
         self.f_piece = np.array([f[0] for f in facets])
@@ -563,3 +563,30 @@ class FastSphere:
             self.orient[i] = matmul(R, self.orient[i])
             self.O[i] = np.array([[float(t) for t in r] for r in self.orient[i]])
         return M
+
+    def turn_all(self, seq, batch=6):
+        """turn 을 차례로 한 것과 같다 (exact). batch 수씩 묶어서, 그동안의 합성 회전을 먼저 구하고 orient 에는 한 번만 곱한다:
+        묶음 안에서 같이 움직인 조각은 합성을 같이 쓰므로 exact 곱이 훨씬 적다 (field 원소의 곱이 느리다). 움직이는 조각은 float 자리로 고른다."""
+        np, I = self.np, identity(self.D)
+        fl = lambda A: np.array([[float(t) for t in r] for r in A])
+        for k in range(0, len(seq), batch):
+            acc = [I] * self.N                             # 같은 합성 = 같은 객체
+            for g, R in seq[k:k + batch]:
+                M, Rf, new = np.nonzero(self.moving_mask(g))[0], fl(R), {}
+                for i in M:
+                    o = acc[i]
+                    if id(o) not in new:
+                        new[id(o)] = o, (R if o is I else matmul(R, o))
+                    acc[i] = new[id(o)][1]
+                self.O[M] = Rf @ self.O[M]
+            same, done = {}, {}
+            for i, A in enumerate(acc):
+                if A is I:
+                    continue
+                if id(A) not in same:
+                    same[id(A)] = A == I
+                o = self.orient[i]
+                if (id(A), id(o)) not in done:
+                    new = o if same[id(A)] else matmul(A, o)
+                    done[id(A), id(o)] = o, new, fl(new)
+                self.orient[i], self.O[i] = done[id(A), id(o)][1:]

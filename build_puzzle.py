@@ -13,10 +13,14 @@
              (높은 차수부터), near = 어느 실근인지. 그러면 normals 등에 "a", "2a+1" 처럼 쓴다
     colors   grip 별 "#rrggbb" (없으면 서로 멀리 떨어진 색을 고른다)
     names    grip 별 이름 (없으면 1 ~ n)
+    splits   조각을 더 쪼개기: [{"piece": ["12", "13", "14"], "normal": [...], "d": 깊이}]. piece = 이 grip 들에만 들어 있는 조각,
+             normal 과 d (없으면 공통 깊이) = 그 조각만 자르는 초평면. 배치를 보존하는 rotation 으로 옮긴 것도 모두 자른다.
+             grip 이 늘지는 않는다 (자른 면은 grip 의 cut 과 겹칠 때만 열린다)
 
 퍼즐마다 달라지는 것은 모두 파일에 들어간다. sim.py 와 web/app.js 는 파일만 읽는다.
     fast      FastSphere 데이터 (grip, 스티커 안의 점, facet pole/side/넓이)
     symmetry  grip 별 모양 보존 stop: grip 배치를 보존하는 rotation 중 그 grip 을 고정하고 solved 에서 rigid stop 인 것
+    loops     (splits 가 있을 때만) 모양이 처음으로 돌아오면서 쪼갠 짝을 떼어 놓는 수순 (find_loops). scramble 용
     blocking  solved 에서 모양을 보존하지 않는 stop 이 있는가
     render    sliders = 화면 슬라이더의 범위와 처음 값 (gap_slider, hide_start), 스티커별 조각, 색, 경계 조건 (화면은 이것으로 면을 만든다), 경계 초평면 (exact, solved 판정용)
 
@@ -26,9 +30,11 @@
 무리수 깊이: 단위 구에서 c_i = d_i |m_i| 가 무리수면 구를 키운다. c_i² 은 rational 이므로 반지름² r2 = 1/c_0² 인 구에서
 c_i / c_0 를 쓰면 (모두 rational 이어야 함) 전부 exact 이고, 모양은 단위 구의 1/c_0 배다. 화면용 데이터는 단위 구로 되돌려 쓴다.
 """
+import copy
 import json
 import math
 import os
+import random
 import sys
 import time
 from fractions import Fraction
@@ -36,7 +42,7 @@ from itertools import combinations
 
 from cube import Piece, axis, det, dot, gram, inverse, matmul, matvec, rank, transpose
 from field import Num, evaluate, exact, make_field
-from sphere import has_sticker, sphere_puzzle
+from sphere import SpherePiece, has_sticker, sphere_puzzle
 from sphere_fast import FastSphere, _min_norm_point, true_facets
 
 
@@ -75,9 +81,10 @@ def _sqrt(q):
 
 
 def read_spec(spec):
-    """정의 dict -> (grips [(m, c)], r2 = 구 반지름², names, colors 또는 None, field 또는 None)."""
+    """정의 dict -> (grips [(m, c)], r2 = 구 반지름², names, colors 또는 None, field 또는 None, splits [(grip index 집합, m, c)])."""
     # 깊이 d 의 무리수는 d² 이 field 안이면 되므로 (아래) field 에 넣지 않는다
-    K, known = make_field([t for m in spec["normals"] for t in m] + _list(spec.get("c", [])) + _list(spec.get("d2", [])), spec.get("field"))
+    cuts = spec.get("splits", [])
+    K, known = make_field([t for m in spec["normals"] + [s["normal"] for s in cuts] for t in m] + _list(spec.get("c", [])) + _list(spec.get("d2", [])), spec.get("field"))
     N = [tuple(evaluate(t, known) for t in m) for m in spec["normals"]]
     n = len(N)
     if any(len(m) != 4 for m in N):
@@ -111,7 +118,20 @@ def read_spec(spec):
         raise ValueError("two grips are the same")
     if rank([list(m) for m in N]) < 4:
         raise ValueError("the normals must span 4D space")
-    return list(zip(N, val)), r2, names, colors, K
+    splits = []
+    for s in cuts:
+        m = tuple(evaluate(t, known) for t in s["normal"])
+        if "d" in s:
+            d2 = _square(s["d"], known)
+        elif len({q / dot(u, u) for u, q in zip(N, sq)}) == 1:
+            d2 = sq[0] / dot(N[0], N[0])
+        else:
+            raise ValueError("a split needs its own d when the depths differ")
+        c = _sqrt(d2 * dot(m, m) * r2)
+        if c is None:
+            raise ValueError("d|m| of a split must be a rational multiple of that of the grips")
+        splits.append((frozenset(names.index(str(t)) for t in s["piece"]), m, c))
+    return list(zip(N, val)), r2, names, colors, K, splits
 
 
 # ---------------------------------------------------------------------------
@@ -206,6 +226,159 @@ def split_colors(p, walls, r2=1):
         if q is not None:
             out.append((g, q))
     return out
+
+
+def split_pieces(P, splits, rots):
+    """정의의 splits 와 그것을 rots 로 옮긴 것으로 조각을 자른다 (제자리). 돌려주는 것 = 조각별로 (그 조각을 자른 초평면 [(m, c)], 쪼개기 전 조각의 번호)."""
+    index = {tuple(t / c for t in m): i for i, (m, c) in enumerate(P.grips)}
+    todo = {}                                             # grip 집합 -> 초평면들
+    for inside, m, c in splits:
+        for R in rots:
+            key = frozenset(index[tuple(matvec(R, [t / P.grips[i][1] for t in P.grips[i][0]]))] for i in inside)
+            h = (tuple(matvec(R, list(m))), c)
+            if h not in todo.setdefault(key, []):
+                todo[key].append(h)
+    out, used, parent, hit = [], [], [], set()
+    for n, p in enumerate(P.pieces):
+        key = frozenset(i for i, (m, c) in enumerate(P.grips) if p.side(m, c) > 0)
+        parts = [p]
+        for m, c in todo.get(key, []):
+            new = []
+            for q in parts:
+                if q.side(m, c) != 0:
+                    new.append(q)
+                    continue
+                hit.add(key)
+                for a in q.split(m, c):
+                    a = SpherePiece(a.dim, a.cut, vertices=a.vertices, inc=a.inc)
+                    a.r2 = p.r2
+                    new.append(a)
+            parts = new
+        out += parts
+        used += [todo.get(key, [])] * len(parts)
+        parent += [n] * len(parts)
+    if hit != set(todo):
+        raise ValueError("a split misses its piece")
+    for i, p in enumerate(out):
+        p.label = i
+    P.pieces = out
+    return used, parent
+
+
+# ---------------------------------------------------------------------------
+# 모양이 돌아오는 수순 (쪼갠 짝을 섞는 scramble 용)
+# ---------------------------------------------------------------------------
+
+def find_loops(F0, parent, rots, max_expand=150, seed=0, log=lambda s: None):
+    """맞춘 모양에서 시작해 맞춘 모양으로 끝나면서 쪼갠 짝의 상대 위치를 바꾸는 수순 [[(g, R), ...]].
+
+    아무 stop 이나 고르면 원래 모양으로 거의 안 돌아와서 쪼갠 조각들이 계속 붙어 다닌다 (사용자 지적). 그래서 모양의 BFS 를 하면서
+    같은 모양에 (전체 회전을 빼고) 서로 다른 두 길 a, b 로 닿으면 a 다음 b 를 거꾸로 = 원래 모양으로 돌아오는 수순을 모은다.
+    가능한 stop 은 모양에만 달려 있으므로, 모양이 처음과 같은 상태라면 언제든 그대로 쓸 수 있고 전체 회전으로 옮겨도 된다.
+    모양의 비교는 float (조각마다 facet 의 함숫값) 이고, 저장하기 전에 처음부터 다시 돌려 exact 로 확인한다.
+    그만두는 때: 쪼갠 짝의 종류 (전체 회전으로 옮겨지는 짝은 한 종류) 가 모두 떨어지고, 쪼갠 조각과 합동인 조각들이 모두 서로
+    자리를 바꿀 수 있을 때. 또는 모양 max_expand 개를 펼쳤을 때."""
+    np, N, rnd = F0.np, F0.N, random.Random(seed)
+    Rf = np.array([[[float(t) for t in r] for r in R] for R in rots])
+    fp, side, p0 = np.array(F0.f_piece), np.array(F0.f_side), np.array(F0.f_pole0f)
+    nf = np.bincount(fp, minlength=N)
+    probe = np.einsum("j,gji->gi", np.array([1.027, -1.375, 0.524, 0.671]), Rf)
+    fl = lambda o: np.array([[[float(t) for t in r] for r in R] for R in o])
+    key = lambda poles: [tuple(sorted((tuple(poles[f]), int(side[f])) for f in np.nonzero(fp == i)[0])) for i in range(N)]
+    slot0 = {k: i for i, k in enumerate(key(F0.f_pole0))}
+    slot = [[slot0[k] for k in key([tuple(matvec(R, p)) for p in F0.f_pole0])] for R in rots]       # 전체 회전이 옮기는 자리
+    gi = {tuple(q): u for u, q in enumerate(F0.gpole)}
+    gperm = [[gi[tuple(matvec(R, q))] for q in F0.gpole] for R in rots]
+    pairs = [(i, j) for i in range(N) for j in range(i) if parent[i] == parent[j]]
+    kind = {(i, j): min(tuple(sorted((s[i], s[j]))) for s in slot) for i, j in pairs}
+    form = []                                             # 합동인 조각끼리 같은 값 (경계 pole 의 Gram)
+    for i in range(N):
+        f = np.nonzero(fp == i)[0]
+        gm = p0[f] @ p0[f].T
+        form.append((len(f), tuple(sorted(side[f])), tuple(np.sort(np.round(gm, 6).ravel()) + 0.0)))
+    split_forms = {form[i] for ij in pairs for i in ij}
+
+    def look(O):
+        """(모양의 값, 조각별 값, 회전 번호). 값이 가장 작아지는 회전으로 옮겨서 재므로 전체 회전과 무관하다."""
+        v = np.cos(probe @ np.einsum("nij,nj->ni", O[fp], p0).T + 2.1 * side)
+        s = np.zeros((N, len(rots)))
+        np.add.at(s, fp, v.T)
+        s = np.sin(3.7 * s.T + 1.3 * nf)
+        h = s.sum(axis=1)
+        g = int(np.argmin(np.round(h, 7)))
+        return float(h[g]), s[g], g
+
+    def state(orient):
+        F = copy.copy(F0)
+        F.orient, F.O = list(orient), fl(orient)
+        return F
+
+    seen, loops, group = {}, {}, list(range(N))
+
+    def root(i):
+        while group[i] != i:
+            i = group[i]
+        return i
+
+    def replay(path):
+        """처음부터 exact 로: 모두 rigid stop 이고, 끝 모양이 처음과 같고, 다 열려 있는가."""
+        F = state(F0.orient)
+        for g, R in path:
+            if g not in F.open_grips() or tuple(map(tuple, R)) not in {tuple(map(tuple, T.R)) for T in F.available_turns(g)}:
+                return False
+            F.turn(g, R)
+        return set(key([tuple(matvec(F.orient[i], p)) for i, p in zip(fp, F0.f_pole0)])) == set(slot0) and len(F.open_grips()) == len(F.grips)
+
+    def visit(F, path):
+        h, v, g = look(np.array(F.O))
+        b = round(h * 1e5)
+        old = next((x for k in (b, b - 1, b + 1) for x in seen.get(k, []) if abs(x[0] - h) < 1e-7), None)
+        if old is None:
+            seen.setdefault(b, []).append((h, v, g, list(F.orient), path))
+            return True
+        eq = np.abs(v[:, None] - old[1][None]) < 1e-7
+        if not (eq.sum(axis=1) == 1).all():
+            return False
+        to = eq.argmax(axis=1)                            # 조각 i 는 자리 to[i] 에서 끝난다
+        O = np.einsum("nji,jk,nkl->nil", fl(old[3])[to], Rf[old[2]].T @ Rf[g], np.array(F.O))
+        apart = [ij for ij in pairs if np.abs(O[ij[0]] - O[ij[1]]).max() > 1e-7]
+        name = (tuple(to), tuple(np.round(O, 5).ravel() + 0.0))
+        if apart and name not in loops:
+            G = matmul(transpose(rots[g]), rots[old[2]])  # 지금 모양 = G · (전에 본 모양)
+            k = next(i for i, R in enumerate(rots) if [list(r) for r in R] == [list(r) for r in G])
+            back = [(gperm[k][u], matmul(matmul(G, transpose(R)), transpose(G))) for u, R in reversed(old[4])]
+            if replay(path + back):
+                loops[name] = (path + back, {kind[ij] for ij in apart})
+                for s in slot:                            # 전체 회전으로 옮긴 수순까지
+                    for i in range(N):
+                        group[root(s[i])] = root(s[int(to[i])])
+        return False
+
+    def enough():
+        return set().union(*[k for _, k in loops.values()]) == set(kind.values()) and \
+            all(len({root(i) for i in range(N) if form[i] == f}) == 1 for f in split_forms)
+
+    visit(state(F0.orient), [])
+    level, count = [([], list(F0.orient))], 0
+    while level:
+        nxt = []
+        rnd.shuffle(level)
+        for path, orient in level:
+            count += 1
+            if count > max_expand or (loops and enough()):
+                log(f"loops {len(loops)}, shapes opened {count - 1}, all kinds of pairs come apart and mix: {bool(loops) and enough()}")
+                return [p for p, _ in loops.values()]
+            F = state(orient)
+            for g in F.open_grips():
+                if path and g == path[-1][0]:
+                    continue
+                for T in F.available_turns(g):
+                    Q = state(orient)
+                    Q.turn(g, T.R)
+                    if visit(Q, path + [(g, T.R)]):
+                        nxt.append((path + [(g, T.R)], list(Q.orient)))
+        level = nxt
+    return [p for p, _ in loops.values()]
 
 
 # ---------------------------------------------------------------------------
@@ -383,10 +556,15 @@ def build(spec, name="puzzle", log=lambda s: None):
 
     def step(s):
         log(f"{time.time() - t0:6.1f}s  {s}")
-    grips, r2, names, colors, K = read_spec(spec)
+    grips, r2, names, colors, K, splits = read_spec(spec)
     r = math.sqrt(r2)
     P = sphere_puzzle(4, grips, r2)
     step(f"pieces {len(P.pieces)}")
+    rots = rotations(grips)
+    step(f"rotations {len(rots)}")
+    extra, parent = split_pieces(P, splits, rots) if splits else ([[]] * len(P.pieces), None)
+    if splits:
+        step(f"pieces after the splits {len(P.pieces)}")
     F = FastSphere.from_puzzle(P, K)
     step(f"facet areas {len(F.f_piece)}")
 
@@ -405,7 +583,7 @@ def build(spec, name="puzzle", log=lambda s: None):
 
     for i, p in enumerate(P.pieces):
         for g, q in split_colors(p, walls, r2):
-            cons = sticker_cons(q, grips, walls[g], r2)
+            cons = sticker_cons(q, list(grips) + extra[i], walls[g], r2)
             stickers.append({"piece": i, "color": g,
                              # 화면용 [w0..w3, e, 색 경계?, facet 아님?]
                              "cons": [[float(t) for t in v] + [float(e) / r, int(e == 0), x] for v, e, x in cons],
@@ -414,8 +592,6 @@ def build(spec, name="puzzle", log=lambda s: None):
     gap, kinds = gap_limit(stickers)
     step(f"gap limit {gap:.2f} deg ({kinds} kinds of stickers)")
 
-    rots = rotations(grips)
-    step(f"rotations {len(rots)}")
     sliders = {"gap": gap_slider(gap)}
     sliders["hide"] = hide_start(stickers, grips, rots, sliders["gap"]["start"])
     step(f"sliders {sliders}")
@@ -433,11 +609,18 @@ def build(spec, name="puzzle", log=lambda s: None):
             row.append(ids[R])
         plain.append(row)
     step(f"stops: shape-preserving {min(map(len, plain))}~{max(map(len, plain))} per grip, blocking {blocking}")
+    loops = None
+    if splits:
+        found = find_loops(F, parent, rots, log=step)
+        R_id = {}                                         # 같은 회전 행렬은 한 번만 적는다
+        seqs = [[[g, R_id.setdefault(tuple(map(tuple, R)), len(R_id))] for g, R in p] for p in found]
+        loops = {"mats": [[_strs(r) for r in R] for R in R_id], "seqs": seqs, "rotations": [[_strs(r) for r in R] for R in rots]}
     if not colors:
         colors = auto_colors(len(grips), stickers)
         step("colors")
     return {"title": spec.get("title", name), "depth": str(spec.get("d", spec.get("c"))) if "d2" not in spec else f"√({spec['d2']})",
             "fast": F.to_data(), "symmetry": {"mats": mats, "plain": plain}, "blocking": blocking,
+            **({"loops": loops} if loops and loops["seqs"] else {}),
             "render": {"stickers": stickers, "planes": planes, "pieces": len(P.pieces), "sliders": sliders,
                        "grips": [{"m": [float(t) for t in m], "c": float(c) / r, "name": s, "color": h}
                                  for (m, c), s, h in zip(grips, names, colors)]}}
